@@ -4183,3 +4183,77 @@ class ManageTestersTests(_NoLoginSignalMixin, TestCase):
         website.last_law_check = timezone.now()
         website.save()
         self.assertContains(self.client.get(reverse('admin-dashboard')), reverse('manage-testers'))
+
+
+class SubmitterEditorTests(_NoLoginSignalMixin, TestCase):
+    """A Player who submits a post becomes an Editor (at login, or when the post is
+    rejected) so they can fix and resubmit it; the Submissions tab shows a post to
+    whoever submitted it and to its designer."""
+
+    def setUp(self):
+        super().setUp()
+        def user(name, group):
+            u = User.objects.create_user(username=name, password='pw')
+            Profile.objects.filter(user=u).update(group=group, player_onboard=True)
+            u.refresh_from_db()
+            return u
+        self.submitter = user('submitter', Profile.GroupChoices.PLAYER)
+        self.designer = user('designer', Profile.GroupChoices.DESIGNER)
+        self.other = user('bystander', Profile.GroupChoices.PLAYER)
+        self.admin = user('approver', Profile.GroupChoices.ADMIN)
+        Profile.objects.filter(user=self.admin).update(admin_onboard=True)
+
+    def _post(self, status=StatusChoices.SUBMITTED, designer=None):
+        return Faction.objects.create(title='Pending Faction', animal='Fox', status=status,
+                                      designer=(designer or self.designer).profile,
+                                      submitted_by=self.submitter.profile)
+
+    def test_login_promotes_a_player_who_has_submitted(self):
+        from the_gatehouse import tasks
+        self._post(designer=self.designer)
+        with mock.patch('the_gatehouse.services.discord_oauth.discord_refresh_capability', return_value='ok'), \
+             mock.patch('the_gatehouse.services.discord_oauth.get_user_guilds', return_value=[{'id': 'ww'}]), \
+             mock.patch('the_gatehouse.services.discord_oauth.update_user_guilds'), \
+             mock.patch('the_gatehouse.services.discord_oauth.derive_guild_membership',
+                        return_value=(True, False, False, False)), \
+             mock.patch('the_gatehouse.services.discord_oauth.get_discord_display_name', return_value=None):
+            tasks.refresh_user_guilds(self.submitter)
+        self.submitter.profile.refresh_from_db()
+        self.assertEqual(self.submitter.profile.group, Profile.GroupChoices.EDITOR)
+
+    def test_rejecting_promotes_a_player_submitter_only(self):
+        post = self._post()
+        self.client.force_login(self.admin)
+        with mock.patch('the_gatehouse.views.send_discord_message_task'):
+            self.client.post(reverse('reject-post', args=[post.id]), {'message': 'Needs a thread'})
+        self.submitter.profile.refresh_from_db()
+        self.assertEqual(self.submitter.profile.group, Profile.GroupChoices.EDITOR)
+        # A Designer who submitted keeps their group.
+        other = Faction.objects.create(title='Another Faction', animal='Fox', status=StatusChoices.SUBMITTED,
+                                       designer=self.designer.profile, submitted_by=self.designer.profile)
+        with mock.patch('the_gatehouse.views.send_discord_message_task'):
+            self.client.post(reverse('reject-post', args=[other.id]), {'message': ''})
+        self.designer.profile.refresh_from_db()
+        self.assertEqual(self.designer.profile.group, Profile.GroupChoices.DESIGNER)
+
+    def _tab(self, viewer, owner):
+        self.client.force_login(viewer)
+        return self.client.get(reverse('submitted-components', args=[owner.profile.slug]),
+                               HTTP_HX_REQUEST='true')
+
+    def test_the_submitter_and_the_designer_see_it(self):
+        self._post()
+        for owner in (self.submitter, self.designer):
+            response = self._tab(owner, owner)
+            self.assertContains(response, 'Pending Faction')
+            profile_page = self.client.get(reverse('player-detail', args=[owner.profile.slug]))
+            self.assertContains(profile_page, 'submissions-tab')
+
+    def test_others_dont_and_approved_posts_never_show(self):
+        self._post()
+        self.assertEqual(self._tab(self.other, self.designer).status_code, 404)
+        self.client.force_login(self.other)
+        self.assertNotContains(self.client.get(reverse('player-detail', args=[self.designer.profile.slug])),
+                               'submissions-tab')
+        Faction.objects.update(status=StatusChoices.DEVELOPMENT)
+        self.assertNotContains(self._tab(self.designer, self.designer), 'Pending Faction')

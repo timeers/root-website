@@ -3158,3 +3158,35 @@ class PostLinkRuleTests(TestCase):
         self.assertEqual((admin['toggle_always'], admin['also_counts']), (True, 'wr_link'))
         edit = FactionCreateForm(user=self.player, instance=self._faction()).link_inputs
         self.assertTrue(edit['open'])
+
+
+class RejectedSubmitterCanEditTests(TestCase):
+    """A Player whose submission is rejected becomes an Editor, so the edit page
+    (editor-only) opens for them after the editor agreement."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.contrib.auth.signals import user_logged_in
+        from the_gatehouse.models import Language
+        from the_gatehouse.signals import user_logged_in_handler
+        user_logged_in.disconnect(user_logged_in_handler)
+        self.addCleanup(user_logged_in.connect, user_logged_in_handler)
+        Language.objects.get_or_create(code='en', defaults={'name': 'English'})
+        self.user = User.objects.create_user(username='resubmitter', password='pw')
+        Profile.objects.filter(user=self.user).update(group='P', player_onboard=True)
+        admin = User.objects.create_user(username='reviewer', password='pw')
+        Profile.objects.filter(user=admin).update(group='A', admin_onboard=True, player_onboard=True)
+        self.post = Faction.objects.create(title='Second Try', animal='Fox', status=StatusChoices.SUBMITTED,
+                                           designer=self.user.profile, submitted_by=self.user.profile)
+        self.client.force_login(admin)
+        with mock.patch('the_gatehouse.views.send_discord_message_task'):
+            self.client.post(reverse('reject-post', args=[self.post.id]), {'message': 'Add a thread'})
+
+    def test_the_rejected_submitter_reaches_the_edit_page(self):
+        url = reverse('faction-update', args=[self.post.slug])
+        self.client.force_login(self.user)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('onboard-user', args=['editor']), response.url)
+        Profile.objects.filter(user=self.user).update(editor_onboard=True)
+        self.assertEqual(self.client.get(url).status_code, 200)
