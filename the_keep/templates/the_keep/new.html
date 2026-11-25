@@ -1,69 +1,48 @@
 <!-- Components -->
 {% extends "the_keep/base.html" %}
-{% load i18n %}
+{% load i18n static %}
 
 
 {% block content %}
-<div class='root-title'>
-    <h1 class='d-flex justify-content-center'>
+<header class="new-post-hero text-center">
+    <span class="new-post-hero-icon" aria-hidden="true"><i class="bi bi-plus-lg"></i></span>
+    <h1 class="root-title">
         {% if admin_view %}
         {% trans 'Post a New' %}
         {% else %}
         {% trans 'Request' %}
         {% endif %}
     </h1>
-    <a href="{% url 'faction-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Faction' %}
-        </article>
-    </a>
-    <a href="{% url 'vagabond-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Vagabond' %}
-        </article>
-    </a>
-    <a href="{% url 'map-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Map' %}
-        </article>
-    </a>
-    <a href="{% url 'deck-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Deck' %}
-        </article>
-    </a>
-    <a href="{% url 'landmark-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Landmark' %}
-        </article>
-    </a>
-    <a href="{% url 'clockwork-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Clockwork Faction' %}
-        </article>
-    </a>
-    <a href="{% url 'hireling-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Hireling' %}
-        </article>
-    </a>
-    <a href="{% url 'tweak-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'House Rule' %}
-        </article>
-    </a>
-    {% if admin_view %}
-    <a href="{% url 'expansion-create' %}">
-        <article class="content-section post-card d-flex justify-content-center">
-            {% trans 'Expansion' %}
-        </article>
-    </a>
+    <p class="new-post-lead">
+        {% if admin_view %}
+        {% trans 'Post a new Root component. As an admin, it goes live without review.' %}
+        {% else %}
+        {% trans 'Submit a new Root component to be reviewed by an admin. Other users might have questions, so you must have a Discord or Board Game Geek thread for discussions about your component.' %}
+        {% endif %}
+    </p>
+    {% if not admin_view %}
+    <ul class="new-post-chips">
+        <li><i class="bi bi-chat-dots"></i> {% trans 'Discord or BGG' %}</li>
+        <li><i class="bi bi-search"></i> {% trans 'Reviewed by Admin' %}</li>
+    </ul>
     {% endif %}
+</header>
+<div class="row g-3 justify-content-center new-post-grid">
+    {% for option in options %}
+    <div class="col-6 col-md-4 col-lg-3">
+        <a href="{{ option.url }}" class="new-post-tile{% if option.image %} has-image{% endif %}">
+            {% if option.image %}
+            <span class="new-post-tile-media"><img src="{% static option.image %}" alt="" loading="lazy"></span>
+            {% endif %}
+            <span class="new-post-tile-name root-title">{{ option.label }}</span>
+        </a>
+    </div>
+    {% endfor %}
 </div>
 
 {% if not admin_view %}
 <div class="alert alert-info mt-3 text-center" role="alert">
-    {% trans "Each submission requires a link to a BGG or Woodland Warriors thread. Submissions are reviewed and approved by an admin before they go public. Please include as much detail as you can when creating your post. You will not be able to edit it until it has been approved." %}
+    {% trans "Each submission requires a link to a BGG, French Root Discord, or Woodland Warriors Discord thread. Submissions are reviewed and approved by an admin before they go public. Please include as much detail as you can when creating your post. You will not be able to edit it until it has been approved or rejected with follow up notes." %}
 </div>
 {% endif %}
 
