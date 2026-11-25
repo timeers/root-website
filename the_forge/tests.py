@@ -1558,6 +1558,9 @@ class PublishFollowUpTests(_MapPublishBase):
         response = self.client.post(reverse('forge-map-submit', args=[draft.pk]), {'lore': 'x'})
         self.assertEqual(response.status_code, 200)
         self.assertIn(THREAD_LINK_MISSING, response.context['form'].non_field_errors())
+        # (Only the Forge's message: PostCreateForm's own link rule is off here.)
+        from the_keep.forms import PostCreateForm
+        self.assertNotIn(PostCreateForm.NEW_POST_LINK_MISSING, response.context['form'].non_field_errors())
         self.assertFalse(KeepMap.objects.exists())
         bgg = 'https://boardgamegeek.com/thread/1234567/highlands'
         response = self.client.post(reverse('forge-map-submit', args=[draft.pk]), {'bgg_link': bgg})
@@ -1576,6 +1579,7 @@ class PublishFollowUpTests(_MapPublishBase):
         without = ForgedFactionSubmitForm({}, forged_faction=faction, user=self.user)
         without.is_valid()
         self.assertIn(THREAD_LINK_MISSING, without.non_field_errors())
+        self.assertEqual(len(without.non_field_errors()), 1)
 
 
 # ── Warrior figures in the TTS export (tts_figures / tts_supply) ────────────

@@ -3090,3 +3090,71 @@ class RefreshSetupCardTests(TestCase):
         msc.refresh_setup_card(keep_map, **{**args, 'title': 'Lowlands'})
         keep_map.refresh_from_db()
         self.assertFalse(keep_map.card_2_image)
+
+
+class PostLinkRuleTests(TestCase):
+    """PostCreateForm's link rule: a new post needs a BGG, WW or FR thread (or a
+    RootJam entry; admins also a Leder Games or Weird Root link); editing keeps
+    the looser rule and its messages."""
+
+    BGG = 'https://boardgamegeek.com/thread/123/my-faction'
+    WR = 'https://discord.com/channels/{wr}/1/2'
+    TTS = 'https://steamcommunity.com/sharedfiles/filedetails/?id=1'
+    PNP = 'https://www.dropbox.com/s/x/pnp.pdf'
+    LEDER = 'https://ledergames.com/products/root'
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from the_gatehouse.models import Language
+        from the_keep.forms import config
+        Language.objects.get_or_create(code='en', defaults={'name': 'English'})
+        self.wr_link = self.WR.format(wr=config.get('WR_GUILD_ID', '0'))
+
+        def user(name, group):
+            u = User.objects.create_user(username=name, password='pw')
+            Profile.objects.filter(user=u).update(group=group, in_weird_root=True, in_french_root=True)
+            u.refresh_from_db()
+            return u
+        self.player = user('linker', 'P')
+        self.admin = user('linkadmin', 'A')
+
+    def _errors(self, user, links, instance=None):
+        from the_keep.forms import FactionCreateForm
+        form = FactionCreateForm(data=links, user=user, instance=instance)
+        form.is_valid()
+        return list(form.non_field_errors())
+
+    def _faction(self):
+        return Faction.objects.create(title='Linked Faction', animal='Fox', designer=self.player.profile)
+
+    def test_new_post_needs_a_thread(self):
+        from the_keep.forms import PostCreateForm as F
+        for links in ({'wr_link': self.wr_link}, {'tts_link': self.TTS}, {'pnp_link': self.PNP}, {}):
+            self.assertIn(F.NEW_POST_LINK_MISSING, self._errors(self.player, links), links)
+        for links in ({'bgg_link': self.BGG}, {'rootjam_link': 'https://someone.itch.io/faction'}):
+            self.assertNotIn(F.NEW_POST_LINK_MISSING, self._errors(self.player, links), links)
+
+    def test_admins_may_also_use_leder_games_or_weird_root(self):
+        from the_keep.forms import PostCreateForm as F
+        for links in ({'leder_games_link': self.LEDER}, {'wr_link': self.wr_link}):
+            self.assertNotIn(F.NEW_POST_ADMIN_LINK_MISSING, self._errors(self.admin, links), links)
+        for links in ({'tts_link': self.TTS}, {'pnp_link': self.PNP}):
+            self.assertIn(F.NEW_POST_ADMIN_LINK_MISSING, self._errors(self.admin, links), links)
+
+    def test_editing_keeps_the_looser_rule(self):
+        from the_keep.forms import PostCreateForm as F
+        faction = self._faction()
+        self.assertNotIn(F.EDIT_LINK_MISSING, self._errors(self.player, {'wr_link': self.wr_link}, faction))
+        self.assertIn(F.EDIT_LINK_MISSING, self._errors(self.player, {}, faction))
+        self.assertNotIn(F.EDIT_ADMIN_LINK_MISSING, self._errors(self.admin, {'tts_link': self.TTS}, faction))
+
+    def test_the_links_card_config(self):
+        from the_keep.forms import FactionCreateForm
+        new = FactionCreateForm(user=self.player).link_inputs
+        self.assertEqual(new['thread_links'], 'ww_link,fr_link,bgg_link,rootjam_link')
+        self.assertEqual((new['open'], new['toggle_always'], new['also_counts']), (False, False, ''))
+        admin = FactionCreateForm(user=self.admin).link_inputs
+        self.assertIn('leder_games_link', admin['thread_links'])
+        self.assertEqual((admin['toggle_always'], admin['also_counts']), (True, 'wr_link'))
+        edit = FactionCreateForm(user=self.player, instance=self._faction()).link_inputs
+        self.assertTrue(edit['open'])

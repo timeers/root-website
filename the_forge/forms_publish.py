@@ -637,6 +637,9 @@ class ForgedFactionSubmitForm(FactionCreateForm):
     toggle on the template but stay optional.
     """
 
+    # The link rule is require_thread_link's (clean), not PostCreateForm's.
+    require_post_links = False
+
     PICTURE_UPLOAD = 'upload'
     PICTURE_NONE = 'none'
 

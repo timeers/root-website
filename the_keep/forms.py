@@ -394,6 +394,9 @@ class TranslationCreateForm(forms.ModelForm):
 
 class PostCreateForm(forms.ModelForm):
     form_type = 'Component'
+    # Whether clean() requires a link (see _require_links). The Forge's submit
+    # forms apply their own rule (the_forge.publishing.base.require_thread_link).
+    require_post_links = True
     expansion = forms.ModelChoiceField(
         queryset=Expansion.objects.none(),  # Default empty queryset
         required=False
@@ -590,6 +593,63 @@ class PostCreateForm(forms.ModelForm):
             # bound Rejected instance still renders without an invalid-choice error).
             self.fields['status'].choices = [choice for choice in self.fields['status'].choices if choice[0] != '8']
 
+    # At least one of these links. A new post needs a thread (or a RootJam
+    # entry); editing an existing one keeps the looser rule it was made under.
+    NEW_POST_LINKS = ('bgg_link', 'ww_link', 'fr_link', 'rootjam_link')
+    NEW_POST_ADMIN_LINKS = NEW_POST_LINKS + ('leder_games_link', 'wr_link')
+    EDIT_LINKS = ('bgg_link', 'ww_link', 'wr_link', 'fr_link', 'rootjam_link')
+    EDIT_ADMIN_LINKS = EDIT_LINKS + ('tts_link', 'leder_games_link', 'pnp_link')
+    NEW_POST_LINK_MISSING = "Please include a link to a Board Game Geek, Woodland Warriors or French Root thread to submit."
+    NEW_POST_ADMIN_LINK_MISSING = ("Please include a link to a Board Game Geek, Woodland Warriors, French Root "
+                                   "or Weird Root thread, or a Leder Games product, to submit.")
+    EDIT_LINK_MISSING = "Please include a link to a Board Game Geek post or Discord Thread."
+    EDIT_ADMIN_LINK_MISSING = ("Please include a link to one of the following: a Board Game Geek post, "
+                               "Steam Community Mod, PNP File or Discord Thread.")
+
+    @property
+    def is_new_post(self):
+        return not (self.instance and self.instance.pk)
+
+    @property
+    def link_inputs(self):
+        """What the Links card's script needs (partials/post_links.html,
+        static link_inputs.js): which links count towards the rule, in the
+        browser, and how the card opens. A new post shows the thread links
+        first and reveals the rest once one is valid; editing opens them all
+        (the looser edit rule is left to the server)."""
+        is_admin = bool(self.user and self.user.profile.admin)
+        new = self.is_new_post
+        # The required group, in the order shown (those this form has).
+        required = [name for name in ('ww_link', 'fr_link', 'bgg_link', 'leder_games_link', 'rootjam_link')
+                    if name in self.fields]
+        also = [name for name in ('wr_link',) if new and is_admin and name in self.fields]
+        if is_admin:
+            message = "Please add a link to a Woodland Warriors, French Root or Board Game Geek thread, or a Leder Games product."
+        else:
+            message = "Please add a link to a Woodland Warriors, French Root or Board Game Geek thread."
+        return {
+            'thread_links': ','.join(required),
+            'also_counts': ','.join(also),
+            'open': not new,
+            'toggle_always': not new or is_admin,
+            'missing_message': message,
+            'is_admin': is_admin,
+            'ww_guild_id': config.get('WW_GUILD_ID', ''),
+            'wr_guild_id': config.get('WR_GUILD_ID', ''),
+            'fr_guild_id': config.get('FR_GUILD_ID', ''),
+        }
+
+    def _require_links(self, cleaned_data):
+        is_admin = bool(self.user and self.user.profile.admin)
+        if self.is_new_post:
+            names = self.NEW_POST_ADMIN_LINKS if is_admin else self.NEW_POST_LINKS
+            message = self.NEW_POST_ADMIN_LINK_MISSING if is_admin else self.NEW_POST_LINK_MISSING
+        else:
+            names = self.EDIT_ADMIN_LINKS if is_admin else self.EDIT_LINKS
+            message = self.EDIT_ADMIN_LINK_MISSING if is_admin else self.EDIT_LINK_MISSING
+        if not any(cleaned_data.get(name) for name in names):
+            self.add_error(None, message)
+
     def clean(self):
             cleaned_data = super().clean()
             bgg_link = cleaned_data.get('bgg_link')
@@ -607,17 +667,8 @@ class PostCreateForm(forms.ModelForm):
             moderators = cleaned_data.get('moderators')
             designer = cleaned_data.get('designer')
 
-            # Check that at least one of the links are filled
-            is_admin = self.user and self.user.profile.admin
-            if is_admin:
-                required_links = [bgg_link, tts_link, ww_link, wr_link, fr_link, leder_games_link, pnp_link, rootjam_link]
-            else:
-                required_links = [bgg_link, ww_link, wr_link, fr_link, rootjam_link]
-            if not any(required_links):
-                if is_admin:
-                    self.add_error(None, "Please include a link to one of the following: a Board Game Geek post, Steam Community Mod, PNP File or Discord Thread.")
-                else:
-                    self.add_error(None, "Please include a link to a Board Game Geek post or Discord Thread.")
+            if self.require_post_links:
+                self._require_links(cleaned_data)
             
             # Validate URLs
             url_validator = URLValidator()

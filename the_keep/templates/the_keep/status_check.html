@@ -254,21 +254,10 @@
         <div>
             <h2 class='root-title'>{% trans 'Stability' %}</h2>
             {% blocktrans %}
-                There are two ways to mark this {{ object_component }} as Stable:
+                The designer can mark this {{ object_component }} as stable once these requirements have been met:
             {% endblocktrans %}
-            <br>
-            <li>
-                {% blocktrans %}
-                    If this {{ object_component }} has a Stable Weird Root thread you can request to have the status changed.
-                {% endblocktrans %}
-                    <br>
-            </li>
-            <li>
-                {% blocktrans %}
-                    The designer can mark this {{ object_component }} as stable once these requirements have been met:
-                {% endblocktrans %}
-                    <br>
-            </li>
+                <br>
+
             <ol>
                 {% if object_component == 'Faction' or object_component == 'Vagabond' or object_component == 'Clockwork' %}
                 <li>
