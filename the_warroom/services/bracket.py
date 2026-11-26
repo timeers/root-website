@@ -15,7 +15,6 @@ from the_warroom.models import (
     Round,
     Stage,
     StageParticipant,
-    Tournament,
     TournamentPlayer,
 )
 
@@ -208,12 +207,10 @@ class BracketService:
                 cls._set_series_winners(series, win_counts)
         logger.warning(f"[on_game_complete] after set_series_winners: {time.time()-t0:.3f}s")
 
-        # Check if this round is now complete
-        if series.is_complete():
-            cls._check_round_complete(match.round)
-            logger.warning(f"[on_game_complete] after _check_round_complete: {time.time()-t0:.3f}s")
-        else:
-            # Else mark as in progress / active
+        # An unfinished series is in progress. A finished one never closes its
+        # round/stage/tournament: those close only by end date (the nightly
+        # update_competition_statuses) or by a moderator turning them inactive.
+        if not series.is_complete():
             series.status = CompetitionStatus.ACTIVE
             series.save(update_fields=['status'])
 
@@ -251,54 +248,6 @@ class BracketService:
 
     @classmethod
     @transaction.atomic
-    def _check_round_complete(cls, round):
-        """
-        Check if all match series in the round are complete. If so, mark the
-        round completed and, once its stage has no open rounds left, the stage
-        -- or the tournament when stages are disabled. Hidden levels (rounds or
-        stages disabled) are skipped and stay ACTIVE; see
-        Stage._normalize_hidden_rounds / Tournament._normalize_hidden_stages.
-
-        Skipped entirely when the tournament lets registered players record
-        games freely (recording_access = REGISTERED): completing the scheduled
-        matches no longer means the round is finished, so rounds/stages are
-        closed manually by moderators instead.
-        """
-        tournament = round.get_tournament()
-        if tournament and tournament.recording_access == Tournament.RecordingAccessTypes.REGISTERED:
-            return
-
-        all_series = list(round.series.prefetch_related('winners', 'matches').all())
-        if not all_series:
-            return
-
-        if not all(s.is_complete() for s in all_series):
-            return
-
-        stage = round.stage
-        # A hidden level (rounds/stages disabled) is a pass-through that stays
-        # ACTIVE, so completion lands on the nearest VISIBLE ancestor instead.
-        if stage is None or stage.use_rounds:
-            round.status = CompetitionStatus.COMPLETED
-            round.save(update_fields=['status'])
-            if stage is None:
-                return
-            # Was this the last round in the stage?
-            if stage.rounds.exclude(status=CompetitionStatus.COMPLETED).exists():
-                return
-
-        tournament = stage.tournament
-        if tournament.use_stages:
-            stage.status = CompetitionStatus.COMPLETED
-            stage.save(update_fields=['status'])
-        elif tournament.stages.count() == 1:
-            # Stages-off implies a single stage; guard anyway so one stage
-            # finishing can't close a tournament that somehow has others.
-            tournament.status = CompetitionStatus.COMPLETED
-            tournament.save(update_fields=['status'])
-
-    @classmethod
-    @transaction.atomic
     def reopen_round(cls, round):
         """
         Reopen the round and any parent stage/tournament that was COMPLETED,
@@ -308,9 +257,9 @@ class BracketService:
         The act of adding a match is the intent signal: the new slot is meant
         to be played, so nothing above it is finished — even if every series
         already has a recorded winner. Ancestors are checked even when the
-        round itself is open: a hidden round never completes (completion lands
-        on the nearest visible ancestor), and a round added after its stage
-        auto-completed is ACTIVE under a COMPLETED stage.
+        round itself is open: a round can be ACTIVE under a COMPLETED stage or
+        tournament. Brackets no longer auto-complete, so this mainly reopens
+        competitions closed by the old auto-completion.
 
         Objects closed by hand (is_active=False) or by date (end_date passed)
         stay closed -- adding a match is not a reason to override those, and
@@ -326,16 +275,3 @@ class BracketService:
                 obj.status = CompetitionStatus.ACTIVE
                 obj.save(update_fields=['status'])
 
-    @classmethod
-    @transaction.atomic
-    def reevaluate_round_status(cls, round):
-        """
-        Recompute an ACTIVE round's status after matches or series are removed,
-        completing it (and cascading the stage) if no playable work remains.
-
-        Used by the remove paths. Reopening on add is handled separately by
-        ``reopen_round`` — this method never reopens a COMPLETED round.
-        """
-        if round.status != CompetitionStatus.ACTIVE:
-            return
-        cls._check_round_complete(round)

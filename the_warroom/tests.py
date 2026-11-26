@@ -2429,15 +2429,14 @@ class MatchLinkGameTests(TestCase):
         self.assertFalse(series.winners.exists())
         self.assertEqual(series.status, CompetitionStatus.PENDING)
 
-    def test_unlink_reopens_the_completed_tournament(self):
-        """reevaluate_round_status never reopens a COMPLETED round, which is the
-        opposite of what unlinking means -- reopen_round is the correct call.
-        The fixture hides both stages and rounds, so completion lands on the
-        tournament and the hidden stage/round stay ACTIVE throughout."""
+    def test_link_and_unlink_leave_the_tournament_open(self):
+        """Finishing the last scheduled match no longer closes anything:
+        competitions close only by end date or by a moderator. Unlinking keeps
+        the hidden stage/round and the tournament ACTIVE too."""
         game = self._game([(self.p1, self.faction_a), (self.p2, self.faction_b)])
         self._link(game)
         self.tournament.refresh_from_db()
-        self.assertEqual(self.tournament.status, CompetitionStatus.COMPLETED)
+        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
 
         self._unlink()
         for obj in (self.tournament, self.stage, self.round):
@@ -6873,8 +6872,8 @@ class HiddenLevelNormalizationTests(TestCase):
 
 
 class HiddenLevelAutoCompleteTests(TestCase):
-    """Bracket auto-completion skips hidden levels and completes the nearest
-    visible ancestor; reopen_round reverses it with is_active/end_date guards."""
+    """Brackets never auto-complete a round/stage/tournament; reopen_round
+    reverses an old completion with is_active/end_date guards."""
 
     def _layout(self, *, use_stages, use_rounds,
                 access=Tournament.RecordingAccessTypes.MODERATORS):
@@ -6889,8 +6888,15 @@ class HiddenLevelAutoCompleteTests(TestCase):
                                           status=CompetitionStatus.COMPLETED)
 
     def _complete(self):
-        from the_warroom.services.bracket import BracketService
-        BracketService._check_round_complete(self.round)
+        """Mark the nearest visible level COMPLETED, as the old bracket
+        auto-completion did (or a moderator's close would)."""
+        if self.stage.use_rounds:
+            Round.objects.filter(pk=self.round.pk).update(status=CompetitionStatus.COMPLETED)
+        if self.tournament.use_stages:
+            Stage.objects.filter(pk=self.stage.pk).update(status=CompetitionStatus.COMPLETED)
+        else:
+            Tournament.objects.filter(pk=self.tournament.pk).update(
+                status=CompetitionStatus.COMPLETED)
         for obj in (self.tournament, self.stage, self.round):
             obj.refresh_from_db()
 
@@ -6900,40 +6906,16 @@ class HiddenLevelAutoCompleteTests(TestCase):
         for obj in (self.tournament, self.stage, self.round):
             obj.refresh_from_db()
 
-    def test_rounds_off_completes_the_stage(self):
-        self._layout(use_stages=True, use_rounds=False)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.stage.status, CompetitionStatus.COMPLETED)
-        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
-
-    def test_stages_off_last_round_completes_the_tournament(self):
-        self._layout(use_stages=False, use_rounds=True)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.COMPLETED)
-        self.assertEqual(self.stage.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.tournament.status, CompetitionStatus.COMPLETED)
-
-    def test_stages_off_open_round_keeps_tournament_open(self):
-        self._layout(use_stages=False, use_rounds=True)
-        Round.objects.create(stage=self.stage, round_number=2)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.COMPLETED)
-        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
-
-    def test_both_off_completes_the_tournament(self):
-        self._layout(use_stages=False, use_rounds=False)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.stage.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.tournament.status, CompetitionStatus.COMPLETED)
-        self.assertFalse(Round.objects.is_available().filter(pk=self.round.pk).exists())
-
-    def test_registered_access_never_auto_completes(self):
-        self._layout(use_stages=False, use_rounds=False,
-                     access=Tournament.RecordingAccessTypes.REGISTERED)
-        self._complete()
-        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
+    def test_finishing_every_series_closes_nothing(self):
+        from the_warroom.services.bracket import BracketService
+        for use_stages, use_rounds in ((True, True), (True, False),
+                                       (False, True), (False, False)):
+            with self.subTest(use_stages=use_stages, use_rounds=use_rounds):
+                self._layout(use_stages=use_stages, use_rounds=use_rounds)
+                BracketService.on_game_complete(self.match)
+                for obj in (self.tournament, self.stage, self.round):
+                    obj.refresh_from_db()
+                    self.assertEqual(obj.status, CompetitionStatus.ACTIVE)
 
     def test_hidden_round_reopens_the_completed_tournament(self):
         self._layout(use_stages=False, use_rounds=False)

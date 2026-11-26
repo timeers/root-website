@@ -236,9 +236,9 @@ def _should_recalculate_status(instance, update_fields, old):
     """Whether save() should rederive status from is_active and dates.
 
     Skipped for status-only saves (the caller set status deliberately), and
-    COMPLETED is sticky: a bracket auto-completion survives a save that leaves
-    the dates and is_active untouched, so editing a description doesn't reopen
-    a finished competition. `old` is the stored row (start_date, end_date,
+    COMPLETED is sticky: a completed status survives a save that leaves the
+    dates and is_active untouched, so editing a description doesn't reopen a
+    finished competition. `old` is the stored row (start_date, end_date,
     is_active) or None for an unsaved instance. Mirrors the form's status
     preview (status_toggle_scripts.html), which keeps showing Completed until
     the dates or active state change."""
@@ -1625,7 +1625,7 @@ class Stage(models.Model):
         Leftover dates were the original bug: the clamp in
         _cascade_dates_to_children tightens but never widens, so moving the
         stage start earlier left the round PENDING until the old start date.
-        Status likewise -- bracket auto-completion skips hidden levels, so a
+        Status likewise -- the stage's status governs a hidden round, so a
         COMPLETED hidden round is always stale."""
         _normalize_hidden(self.rounds.all(), {**_HIDDEN_LEVEL_VALUES, 'round_specific_format': None})
 
