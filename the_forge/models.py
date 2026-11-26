@@ -24,6 +24,7 @@ from .services.upload_paths import (
     forged_deck_back_upload_path,
     forged_deck_sheet_upload_path,
     forged_card_upload_path,
+    forged_card_design_image_upload_path,
     map_art_upload_path,
     map_preview_upload_path,
     map_card_front_upload_path,
@@ -1305,6 +1306,10 @@ class ForgedCard(models.Model):
     front_image = models.ImageField(upload_to=forged_card_upload_path)
     tags = models.JSONField(default=list, blank=True, null=True)
     order = models.PositiveIntegerField(editable=False, default=0)
+    # Card Builder layout (the_keep/services/card_builder.py); null = uploaded front.
+    design = models.JSONField(null=True, blank=True)
+    # Fingerprint of the design front_image was last rendered from.
+    design_fingerprint = models.CharField(max_length=32, blank=True, default='')
 
     class Meta:
         ordering = ['order']
@@ -1344,6 +1349,27 @@ class ForgedCard(models.Model):
         if self.tags:
             parts.append(' '.join(self.tags))
         return '\n'.join(parts).strip()
+
+
+class ForgedCardDesignImage(models.Model):
+    """A source image the Card Builder draws on a ForgedCard. Mirrors
+    the_keep.CardDesignImage (copied across on publish, keys unchanged)."""
+    card = models.ForeignKey(ForgedCard, related_name='design_images', on_delete=models.CASCADE)
+    key = models.CharField(max_length=8)
+    image = models.ImageField(upload_to=forged_card_design_image_upload_path)
+    sha = models.CharField(max_length=32, blank=True, default='')  # md5 of the stored file
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created']
+        constraints = [
+            models.UniqueConstraint(fields=['card', 'key'], name='unique_forged_card_design_image_key'),
+        ]
+
+    def __str__(self):
+        return f'{self.card} image {self.key}'
 
 
 class ForgedMap(models.Model):

@@ -385,6 +385,21 @@ def build_deck_plan(forged, piece_plan):
     return plan
 
 
+def _copy_design_images(forge_card, keep_card):
+    """Replace keep_card's Card Builder source images with copies of forge_card's,
+    under the same keys so its copied design still refers to them."""
+    forge_images = list(forge_card.design_images.all())
+    if not forge_images and not keep_card.design_images.exists():
+        return
+    for old in keep_card.design_images.all():
+        old.delete()   # post_delete removes the file
+    for image in forge_images:
+        copy = keep_card.design_images.model(card=keep_card, key=image.key, sha=image.sha,
+                                             width=image.width, height=image.height)
+        copy.image = copy_image_field(image.image)
+        copy.save()
+
+
 def apply_deck_entry(entry, faction, keep_piece):
     """Copy one forge deck group into the keep, updating cards in place by
     position so FAQ.reference_cards links on existing cards survive."""
@@ -406,7 +421,11 @@ def apply_deck_entry(entry, faction, keep_piece):
         keep_card.tags = list(forge_card.tags or [])
         # Card.save() deletes the replaced front image.
         keep_card.front_image = copy_image_field(forge_card.front_image)
+        keep_card.design = forge_card.design
+        # Keyed on image content, not paths, so it holds for the copies below.
+        keep_card.design_fingerprint = forge_card.design_fingerprint
         keep_card.save()
+        _copy_design_images(forge_card, keep_card)
     for surplus in keep_cards[len(forge_cards):]:
         surplus.delete()
 

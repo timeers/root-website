@@ -166,6 +166,16 @@ def card_upload_path(instance, filename):
         force_ext='webp'
     )
 
+def card_design_image_upload_path(instance, filename):
+    """A Card Builder source image (art/background), kept so the card's design
+    stays editable: .../decks/<group>/cards/design/<uuid>.webp"""
+    group = instance.card.group
+    return upload_path(
+        slug_parts=["posts", group.post.slug, language_code(group), "decks", group.slug, "cards", "design"],
+        filename=None,
+        force_ext='webp'
+    )
+
 def tts_asset_upload_path(instance, filename):
     return upload_path(
         slug_parts=["posts", instance.post.slug, "tts"],

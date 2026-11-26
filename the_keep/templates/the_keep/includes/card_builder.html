@@ -1,0 +1,201 @@
+{% comment %}
+The Card Builder (the_keep/static/the_keep/card_builder.js, styles in
+card_builder.css): the card drawn live as SVG on one side, the current step's
+instructions and inputs on the other. Shared by the Keep's builder
+(the_keep/card_builder.html) and the Forge's (the_forge/card_builder.html),
+which pass `config` (the_keep/services/card_builder.builder_config). Load
+card_builder.css, step_progress.js and card_builder.js with it.
+{% endcomment %}
+<div class="cb-builder">
+<div id="cb-progress" class="mb-3" role="list">
+    <div id="cb-progress-thumb" aria-hidden="true"></div>
+</div>
+
+<div class="cb-layout">
+    <!-- The card -->
+    <div class="cb-stage">
+        <div class="cb-card-wrap" id="cb-card-wrap">
+            <svg id="cb-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ config.card.w }} {{ config.card.h }}"
+                 role="img" aria-label="Card preview">
+                <!-- The card's drawing is trimmed at its edge; the selection
+                     (outline, handles) may reach past it, so art hanging off
+                     the card can still be resized. -->
+                <defs><clipPath id="cb-card-clip"><rect x="0" y="0" width="{{ config.card.w }}" height="{{ config.card.h }}"/></clipPath></defs>
+                <g id="cb-content" clip-path="url(#cb-card-clip)"></g>
+                <g id="cb-overlay"></g>
+            </svg>
+            <div class="cb-drop-hint" aria-hidden="true"><i class="bi bi-image me-1"></i>Drop to use as the art</div>
+        </div>
+        <p class="cb-stage-hint small text-muted text-center mt-2 mb-0" id="cb-stage-hint"></p>
+    </div>
+
+    <!-- The current step -->
+    <div class="cb-panel">
+        <h3 class="root-title mb-1" id="cb-heading"></h3>
+        <p class="text-muted" id="cb-hint"></p>
+        <div id="cb-alert"></div>
+
+        <!-- Step: Format (decides the steps after it) -->
+        <section class="cb-section" data-panel="format">
+            <div class="cb-format-grid" id="cb-formats"></div>
+        </section>
+
+        <!-- Deck step: Card (suit, kind, top bar) -->
+        <section class="cb-section" data-panel="card">
+            <div class="cb-group">
+                <h5 class="cb-group-title">Suit</h5>
+                <div class="cb-suits" id="cb-deck-suits" role="radiogroup" aria-label="Suit"></div>
+            </div>
+            <div class="cb-group">
+                <h5 class="cb-group-title">Kind of card</h5>
+                <div class="cb-toggle" id="cb-deck-kind" role="radiogroup" aria-label="Kind of card"></div>
+            </div>
+            <div class="cb-group">
+                <h5 class="cb-group-title">Top bar colour</h5>
+                <div class="d-flex flex-wrap align-items-center gap-2" id="cb-deck-bar-swatches">
+                    <input type="color" class="form-control form-control-color form-control-sm" id="cb-deck-bar-color" title="Any colour">
+                </div>
+            </div>
+        </section>
+
+        <!-- Deck step: Text (fields by kind) -->
+        <section class="cb-section" data-panel="text">
+            <div class="cb-group" data-deck-show="craftable">
+                <label class="cb-group-title h5 d-block" for="cb-deck-title">Title</label>
+                <input type="text" class="form-control" id="cb-deck-title" maxlength="{{ config.deck.limits.title }}"
+                       placeholder="Sword" autocomplete="off">
+            </div>
+            <div class="cb-group" data-deck-show="craftable">
+                <h5 class="cb-group-title">Type</h5>
+                <div class="cb-toggle" id="cb-deck-type" role="radiogroup" aria-label="Craftable type">
+                    {% for t in config.deck.craft_types %}
+                    <button type="button" role="radio" class="cb-toggle-option" data-type="{{ t }}">{{ t|capfirst }}</button>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="cb-group" data-deck-show="craftable">
+                <h5 class="cb-group-title d-flex justify-content-between align-items-center">
+                    <span>Crafting cost</span>
+                    <span class="small text-muted fw-normal" id="cb-deck-cost-count"></span>
+                </h5>
+                <div class="small text-muted mb-2">Click to add, in order. Click a cost below to remove it.</div>
+                <div class="d-flex flex-wrap gap-2 mb-2" id="cb-deck-cost-add"></div>
+                <div class="cb-cost-row" id="cb-deck-cost-row"></div>
+            </div>
+            <div class="cb-group" data-deck-show="item">
+                <h5 class="cb-group-title">Rewards</h5>
+                {% for slot in config.deck.reward_slots %}
+                <div class="cb-reward" data-reward="{{ forloop.counter0 }}">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <select class="form-select form-select-sm cb-reward-kind" aria-label="Reward {{ forloop.counter }}">
+                            <option value="">No reward {{ forloop.counter }}</option>
+                            <option value="item">An item</option>
+                            <option value="vp">Victory points</option>
+                            <option value="card">Draw a card</option>
+                            <option value="image">Your own image</option>
+                        </select>
+                        <select class="form-select form-select-sm cb-reward-item" aria-label="Item">
+                            {% for item in config.deck.items %}<option value="{{ item }}">{{ item|capfirst }}</option>{% endfor %}
+                        </select>
+                        <input type="number" class="form-control form-control-sm cb-reward-vp" min="{{ config.deck.limits.vp_min }}"
+                               max="{{ config.deck.limits.vp_max }}" aria-label="Victory points">
+                    </div>
+                    <div class="cb-reward-image mt-2">
+                        {% include 'the_keep/includes/card_builder_slot.html' with slot=slot %}
+                    </div>
+                </div>
+                {% endfor %}
+                <label class="form-label small mt-2 mb-1" for="cb-deck-instruction">Instruction</label>
+                <input type="text" class="form-control form-control-sm" id="cb-deck-instruction"
+                       maxlength="{{ config.deck.limits.instruction }}" autocomplete="off">
+            </div>
+            <div class="cb-group" data-deck-show="description">
+                <h5 class="cb-group-title" id="cb-deck-text-label">Description</h5>
+                <div class="forge-rich-text">
+                    {% include 'the_forge/partials/richtext_toolbar.html' with allowed_buttons=config.deck.rich_buttons %}
+                    <textarea id="cb-deck-text" aria-labelledby="cb-deck-text-label">{{ config.design.deck.text|default:'' }}</textarea>
+                </div>
+            </div>
+        </section>
+
+        <!-- Step: Background (formats that have one) -->
+        <section class="cb-section" data-panel="background">
+            <div class="cb-group">
+                <h5 class="cb-group-title"><i class="bi bi-palette me-1"></i>Background</h5>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="cb-swatches">
+                    <input type="color" class="form-control form-control-color form-control-sm" id="cb-bg-color" title="Any colour">
+                </div>
+                <div class="small text-muted mb-1">Background image (optional; covers the whole card)</div>
+                {% include 'the_keep/includes/card_builder_slot.html' with slot='bg' %}
+            </div>
+        </section>
+
+        <!-- Step: Title & Art -->
+        <section class="cb-section" data-panel="content">
+            <div class="cb-group" data-select="title">
+                <h5 class="cb-group-title"><i class="bi bi-fonts me-1"></i>Title</h5>
+                <input type="text" class="form-control mb-2" id="cb-title-text" maxlength="{{ config.limits.text }}"
+                       placeholder="Card title (optional)" autocomplete="off">
+                <div class="row g-2 align-items-center">
+                    <!-- Font and colour share a row when there's room -->
+                    <div class="col-12 d-flex flex-wrap align-items-start column-gap-4 row-gap-2">
+                        <div>
+                            <div class="form-label small mb-1" id="cb-title-font-label">Font</div>
+                            <div class="cb-toggle" id="cb-title-font" role="radiogroup" aria-labelledby="cb-title-font-label">
+                                {% for f in config.title_fonts %}
+                                <button type="button" role="radio" class="cb-toggle-option cb-font-{{ f.font|lower }}" data-font="{{ f.font }}">{{ f.label }}</button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div>
+                            <div class="form-label small mb-1">Colour</div>
+                            <div class="d-flex flex-wrap align-items-center gap-2 cb-title-swatches" id="cb-title-swatches">
+                                <input type="color" class="form-control form-control-color form-control-sm" id="cb-title-color" title="Any colour">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small mb-1 d-flex justify-content-between" for="cb-title-size">
+                            <span>Size</span><span class="text-muted" id="cb-title-size-out"></span>
+                        </label>
+                        <div class="d-flex align-items-center gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cb-title-smaller" aria-label="Smaller"><i class="bi bi-dash"></i></button>
+                            <input type="range" class="form-range" id="cb-title-size" min="{{ config.limits.size_min }}" max="{{ config.limits.size_max }}" step="0.5">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cb-title-bigger" aria-label="Bigger"><i class="bi bi-plus"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="cb-group" data-select="art">
+                <h5 class="cb-group-title"><i class="bi bi-image me-1"></i>Art</h5>
+                <div class="small text-muted mb-1">Optional. Drag it on the card to move it; drag a corner to resize it.</div>
+                {% include 'the_keep/includes/card_builder_slot.html' with slot='art' reset=True %}
+            </div>
+        </section>
+        <input type="file" accept="image/*" class="d-none" id="cb-file">
+
+
+        <!-- Step: Review -->
+        <section class="cb-section" data-panel="review">
+            <div class="cb-review">
+                <figure class="cb-review-front mb-0">
+                    <img id="cb-front" alt="The card's saved image">
+                    <figcaption class="small text-muted mt-1" id="cb-front-caption"></figcaption>
+                </figure>
+                <dl class="cb-summary small mb-0" id="cb-summary"></dl>
+            </div>
+        </section>
+
+        <div class="cb-nav d-flex justify-content-between align-items-center gap-2 mt-4">
+            <button type="button" class="btn btn-outline-secondary" id="cb-back"><i class="bi bi-arrow-left me-1"></i>Back</button>
+            <div class="d-flex gap-2 ms-auto">
+                <button type="button" class="btn btn-success" id="cb-save"><i class="bi bi-floppy me-1"></i><span>Save</span></button>
+                <button type="button" class="btn btn-primary" id="cb-next">Next<i class="bi bi-arrow-right ms-1"></i></button>
+            </div>
+        </div>
+    </div>
+</div>
+{{ config|json_script:"card-builder-config" }}
+{% csrf_token %}
+</div>

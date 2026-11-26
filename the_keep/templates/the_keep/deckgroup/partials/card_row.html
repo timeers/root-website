@@ -61,6 +61,11 @@
                 data-card-tags='{{ card.tags|json_encode|default:"[]" }}'>
         Edit
         </button>
+        {% if user.profile.tester and not card.group.source_fingerprint %}
+        <a href="{% url 'card-builder' card.id %}" class="btn btn-outline-primary btn-sm me-2" title="Open in the Card Builder (beta)">
+        <i class="bi bi-postcard"></i><span class="visually-hidden">Card Builder</span>
+        </a>
+        {% endif %}
         <button type="button"
                 class="btn btn-danger btn-sm delete-card-btn"
                 data-card-id="{{ card.id }}"

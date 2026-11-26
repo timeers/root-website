@@ -157,6 +157,14 @@
         data-deckgroup-id="{{ deckgroup.id }}">
         + {% trans "Add Card" %}
         </button>
+        {% if user.profile.tester and not deckgroup.source_fingerprint %}
+        <form method="post" action="{% url 'card-builder-new' deckgroup.id %}" class="m-0">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-sm btn-outline-primary" title="Make a card in the Card Builder (beta)">
+            <i class="bi bi-postcard me-1"></i>{% trans "New card in builder" %}
+        </button>
+        </form>
+        {% endif %}
     </div>
   </div>
 {% endif %}

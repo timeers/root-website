@@ -50,6 +50,7 @@ from .services.upload_paths import (
     translation_small_upload_path,
     piece_upload_path, tts_asset_upload_path,
     piece_figure_mesh_upload_path, piece_figure_texture_upload_path,
+    card_design_image_upload_path,
 )
 
 
@@ -3193,6 +3194,10 @@ class Card(models.Model):
     tags = models.JSONField(default=list, blank=True, null=True)
 
     order = models.PositiveIntegerField(editable=False, default=0)  # for deterministic ordering
+    # Card Builder layout (the_keep/services/card_builder.py); null = uploaded front.
+    design = models.JSONField(null=True, blank=True)
+    # Fingerprint of the design front_image was last rendered from.
+    design_fingerprint = models.CharField(max_length=32, blank=True, default='')
 
     def __str__(self):
         if self.name:
@@ -3238,6 +3243,27 @@ class Card(models.Model):
 
         query_params = {'highlight_card': self.id}
         return f'{url}?{urlencode(query_params)}'
+
+
+class CardDesignImage(models.Model):
+    """A source image (art, background) the Card Builder draws on a Card, kept
+    so the card's design stays editable. `key` is what Card.design refers to."""
+    card = models.ForeignKey(Card, related_name='design_images', on_delete=models.CASCADE)
+    key = models.CharField(max_length=8)
+    image = models.ImageField(upload_to=card_design_image_upload_path)
+    sha = models.CharField(max_length=32, blank=True, default='')  # md5 of the stored file
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created']
+        constraints = [
+            models.UniqueConstraint(fields=['card', 'key'], name='unique_card_design_image_key'),
+        ]
+
+    def __str__(self):
+        return f"{self.card} image {self.key}"
 
 
 class FeaturedItem(models.Model):

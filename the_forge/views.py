@@ -3856,6 +3856,9 @@ def forge_card_edit(request, pk):
     card = form.save(commit=False)
     if 'tags' in request.POST:
         card.tags = _parse_card_tags(request)
+    if 'front_image' in request.FILES:
+        # An uploaded front replaces the Card Builder's: its next save re-renders.
+        card.design_fingerprint = ''
     card.save()
     return render(request, 'the_forge/partials/forged_card_row.html', _card_row_context(card))
 

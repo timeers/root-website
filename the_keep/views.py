@@ -358,8 +358,7 @@ def new_components(request):
     # The post types, as tiles. `image`: a square static image (optional; a
     # tile without one shows just its name).
     options = [
-        # TEST PLACEHOLDER: remove this image (set it to None) once you've seen the layout.
-        {'label': _('Faction'), 'url': reverse('faction-create'), 'image': 'images/ambush.jpg'},
+        {'label': _('Faction'), 'url': reverse('faction-create'), 'image': None},
         {'label': _('Map'), 'url': reverse('map-create'), 'image': None},
         {'label': _('Deck'), 'url': reverse('deck-create'), 'image': None},
         {'label': _('Vagabond'), 'url': reverse('vagabond-create'), 'image': None},
@@ -5758,6 +5757,9 @@ def edit_card(request, card_id):
         if form.is_valid():
             card = form.save(commit=False)
             card.tags = json.loads(request.POST.get("tags", "[]"))
+            if 'front_image' in request.FILES:
+                # An uploaded front replaces the Card Builder's: its next save re-renders.
+                card.design_fingerprint = ''
             card.save()
             return render(request, "the_keep/deckgroup/partials/card_row.html", {
                 "card": card,

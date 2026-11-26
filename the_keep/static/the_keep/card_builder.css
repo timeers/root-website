@@ -1,0 +1,167 @@
+/* Card Builder (card_builder.js, includes/card_builder.html). */
+
+/* The fonts the server renders with (the_forge/pdf_engine.py registers the same
+   files), under their own names so the preview never picks up a different face. */
+@font-face { font-family: 'cb-luminari'; src: url('../fonts/Luminari_edit.woff2') format('woff2'), url('../fonts/Luminari_edit.ttf') format('truetype'); }
+@font-face { font-family: 'cb-baskerville'; src: url('../fonts/Baskerville10Pro.ttf') format('truetype'); }
+@font-face { font-family: 'cb-baskerville-bold'; src: url('../fonts/Baskerville10Pro-Bold.ttf') format('truetype'); }
+@font-face { font-family: 'cb-baskerville-italic'; src: url('../fonts/Baskerville10Pro-Italic.ttf') format('truetype'); }
+@font-face { font-family: 'cb-baskerville-bolditalic'; src: url('../fonts/Baskerville10Pro-BoldItalic.ttf') format('truetype'); }
+
+/* Progress bar (step_progress.js); matches the Map Builder's. */
+#cb-progress {
+    position: relative; display: grid; grid-template-columns: repeat(var(--cb-steps, 3), minmax(0, 1fr));
+    background: #e9ecef; border-radius: 999px; height: 40px; padding: 3px; overflow: hidden;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, .08);
+}
+#cb-progress-thumb {
+    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--cb-steps, 3));
+    background: var(--bs-primary, #0d6efd); border-radius: 999px;
+    box-shadow: 0 2px 6px rgba(13, 110, 253, .35);
+    transition: left .35s cubic-bezier(.4, 0, .2, 1), width .35s cubic-bezier(.4, 0, .2, 1);
+}
+#cb-progress button {
+    position: relative; z-index: 1; border: 0; background: none; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    color: #495057; font-size: .9rem; white-space: nowrap; transition: color .25s ease;
+}
+#cb-progress button.active { color: #fff; }
+#cb-progress button.done:not(.active) { color: #198754; }
+#cb-progress .cb-step-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%; font-size: .75rem; font-weight: 700;
+    background: rgba(0, 0, 0, .08);
+}
+#cb-progress button.active .cb-step-num { background: rgba(255, 255, 255, .25); }
+#cb-progress .cb-name-short { display: none; }
+#cb-progress.cb-names-short .cb-name-full { display: none; }
+#cb-progress.cb-names-short .cb-name-short { display: inline; }
+#cb-progress.cb-names-none .cb-step-name { display: none; }
+
+/* Card on one side, the step on the other (stacked on narrow screens). */
+.cb-layout { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 992px) {
+    .cb-layout { grid-template-columns: minmax(300px, 440px) minmax(0, 1fr); align-items: start; }
+    /* Clear of the site's fixed navbar (main.css .navbar.fixed-top: 5rem). */
+    .cb-stage { position: sticky; top: 6rem; }
+}
+.cb-card-wrap {
+    position: relative; width: 100%; max-width: 440px; margin: 0 auto;
+    aspect-ratio: 180 / 249.12; background: #fff;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, .18);
+}
+@media (max-width: 991.98px) { .cb-card-wrap { max-width: min(340px, 100%); } }
+#cb-svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* No kerning or ligatures: ReportLab draws neither, so the widths match. */
+#cb-svg text { font-kerning: none; font-variant-ligatures: none; font-feature-settings: "kern" 0, "liga" 0; }
+#cb-svg .cb-text { cursor: ns-resize; }
+/* Background step: the background image slides along its overhanging axis. */
+#cb-svg.cb-slide-x { cursor: ew-resize; }
+#cb-svg.cb-slide-y { cursor: ns-resize; }
+#cb-svg .cb-empty-text { fill-opacity: .3; }
+#cb-svg .cb-hit { fill: transparent; cursor: move; }
+#cb-svg .cb-placeholder { fill: rgba(0, 0, 0, .05); stroke: rgba(0, 0, 0, .35); stroke-width: .5; stroke-dasharray: 3 2; }
+#cb-svg .cb-placeholder-label { font: 7px system-ui, sans-serif; fill: rgba(0, 0, 0, .45); text-anchor: middle; pointer-events: none; }
+#cb-svg .cb-outline { fill: none; stroke: var(--bs-primary, #0d6efd); stroke-width: .6; stroke-dasharray: 2 1.5; pointer-events: none; }
+#cb-svg .cb-handle { fill: #fff; stroke: var(--bs-primary, #0d6efd); stroke-width: .7; pointer-events: none; }
+#cb-svg .cb-handle-hit { fill: transparent; }
+#cb-svg [data-part="nw"], #cb-svg [data-part="se"] { cursor: nwse-resize; }
+#cb-svg [data-part="ne"], #cb-svg [data-part="sw"] { cursor: nesw-resize; }
+#cb-svg [data-part="size"] { cursor: ew-resize; }
+.cb-drop-hint {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(13, 110, 253, .12); border: 2px dashed var(--bs-primary, #0d6efd);
+    color: var(--bs-primary, #0d6efd); font-weight: 600; pointer-events: none;
+}
+.cb-card-wrap.cb-dropping .cb-drop-hint { display: flex; }
+
+/* Step panel */
+.cb-section { display: none; }
+.cb-section.active { display: block; }
+.cb-group { border: 1px solid var(--bs-border-color, #dee2e6); border-radius: .5rem; padding: .75rem 1rem; margin-bottom: 1rem; transition: border-color .2s, box-shadow .2s; }
+.cb-group.cb-current { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 .15rem rgba(13, 110, 253, .15); }
+.cb-group-title { font-size: 1rem; margin-bottom: .6rem; }
+.cb-swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, .15); padding: 0; }
+.cb-swatch.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 2px rgba(13, 110, 253, .3); }
+
+/* Two-way toggle (the title's font): a pill track, the chosen option filled. */
+.cb-toggle {
+    display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px;
+    background: #e9ecef; border-radius: 999px; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .08);
+}
+.cb-toggle-option {
+    border: 0; background: none; border-radius: 999px; padding: .3rem 1.1rem; color: #495057;
+    font-size: 1rem; line-height: 1.3; transition: background-color .2s ease, color .2s ease, box-shadow .2s ease;
+}
+.cb-toggle-option:hover { color: #212529; }
+.cb-toggle-option.active { background: var(--bs-primary, #0d6efd); color: #fff; box-shadow: 0 2px 6px rgba(13, 110, 253, .35); }
+.cb-toggle-option:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 2px; }
+/* Each option in its own face. */
+.cb-font-luminari { font-family: 'cb-luminari', serif; }
+.cb-font-baskerville-bold { font-family: 'cb-baskerville-bold', serif; }
+
+/* Image slots: one image (or none) each for the background and the art */
+.cb-slot { display: flex; align-items: center; gap: .75rem; }
+.cb-slot-thumb {
+    flex: 0 0 auto; width: 64px; height: 64px; border-radius: .4rem; overflow: hidden;
+    border: 2px dashed var(--bs-border-color, #dee2e6); background: #f8f9fa center / cover no-repeat;
+    display: flex; align-items: center; justify-content: center; color: #adb5bd; font-size: 1.3rem;
+}
+.cb-slot.cb-filled .cb-slot-thumb { border-style: solid; }
+.cb-slot.cb-filled .cb-slot-thumb .bi { display: none; }
+.cb-slot:not(.cb-filled) .cb-slot-remove, .cb-slot:not(.cb-filled) .cb-slot-reset { display: none; }
+.cb-uploading { opacity: .6; pointer-events: none; }
+
+/* Format step */
+.cb-format-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.cb-format {
+    text-align: left; border: 2px solid var(--bs-border-color, #dee2e6); border-radius: .5rem; background: none;
+    padding: .75rem; display: flex; flex-direction: column; gap: .25rem;
+}
+.cb-format.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 .15rem rgba(13, 110, 253, .15); }
+.cb-format:disabled { opacity: .55; }
+.cb-format-name { font-family: 'Luminari', serif; font-size: 1.05rem; }
+
+/* Review step */
+.cb-review { display: grid; gap: 1rem; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); align-items: start; }
+@media (max-width: 575.98px) { .cb-review { grid-template-columns: minmax(0, 1fr); } }
+.cb-review-front img { width: 100%; border-radius: 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .15); background: #f8f9fa; aspect-ratio: 180 / 249.12; object-fit: cover; }
+.cb-summary dt { font-weight: 600; }
+.cb-summary dd { margin-bottom: .5rem; }
+
+/* The title's colour presets line up with the font toggle beside them. */
+.cb-title-swatches { min-height: calc(1.3rem + .6rem + 6px); }
+
+/* Deck: the suit choice (the suits' tag images) */
+.cb-suits { display: flex; flex-wrap: wrap; gap: .6rem; }
+.cb-suit {
+    width: 52px; height: 52px; border-radius: 50%; padding: 0; border: 3px solid transparent;
+    background: none; transition: transform .15s ease, border-color .15s ease;
+}
+.cb-suit img { width: 100%; height: 100%; display: block; }
+.cb-suit:hover { transform: scale(1.06); }
+.cb-suit.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 2px rgba(13, 110, 253, .25); }
+
+/* Deck: crafting cost, added in order and shown as a row */
+.cb-cost-add {
+    width: 38px; height: 38px; padding: 3px; border-radius: .4rem; border: 1px solid var(--bs-border-color, #dee2e6);
+    background: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700;
+}
+.cb-cost-add img { max-width: 100%; max-height: 100%; }
+.cb-cost-add:disabled { opacity: .4; }
+.cb-cost-row { display: flex; flex-wrap: wrap; gap: .35rem; min-height: 40px; padding: 4px; border-radius: .4rem; background: #f1e9dc; }
+.cb-cost-row:empty::before { content: 'No cost yet'; color: #8a7b66; font-size: .85rem; align-self: center; padding-left: .25rem; }
+.cb-cost-chip {
+    position: relative; width: 32px; height: 32px; padding: 2px; border: 0; border-radius: .3rem; background: #9a6a3f;
+    display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700;
+}
+.cb-cost-chip img { max-width: 100%; max-height: 100%; }
+.cb-cost-chip:hover::after {
+    content: '×'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(220, 53, 69, .75); border-radius: .3rem; color: #fff; font-size: 1.1rem;
+}
+
+/* Deck: rewards */
+.cb-reward + .cb-reward { margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--bs-border-color, #dee2e6); }
+.cb-reward .form-select, .cb-reward .cb-reward-vp { width: auto; }
+.cb-reward .cb-reward-vp { width: 5rem; }

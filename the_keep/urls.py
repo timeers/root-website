@@ -2,7 +2,7 @@ from django.urls import path
 from .api_views import (search_posts, TTSCatalogView, TTSKeepDetailView, TTSForgeDetailView,
                         TTSLoaderVersionView, TTSLoaderScriptView, TTSLoaderObjectView,
                         TTSVPPanelView)
-from . import tts_views, views
+from . import card_builder_views, tts_views, views
 
 urlpatterns = [
     # path('', views.home, name='site-home'),
@@ -122,6 +122,12 @@ urlpatterns = [
     path('cards/<int:card_id>/edit/', views.edit_card, name='edit-card'),
     path('decks/<int:deckgroup_id>/add-card/', views.add_card, name='add-card'),
     path('decks/<int:deckgroup_id>/reorder/', views.reorder_cards, name='reorder-cards'),
+    # Card Builder (tester beta)
+    path('cards/<int:card_id>/build/', card_builder_views.card_builder, name='card-builder'),
+    path('cards/<int:card_id>/build/image/', card_builder_views.card_builder_image, name='card-builder-image'),
+    path('cards/<int:card_id>/build/image/remove/', card_builder_views.card_builder_image_remove,
+         name='card-builder-image-remove'),
+    path('decks/<int:deckgroup_id>/build-card/', card_builder_views.card_builder_new, name='card-builder-new'),
 
 
     # Games

@@ -2503,3 +2503,118 @@ class MapSetupCardTests(_MapPublishBase):
         call_command('render_map_setup_cards', stdout=out)
         self.assertIn('1 setup card(s) rendered', out.getvalue())
         self.assertTrue(self._map(draft).card_image)
+
+
+# ── Card Builder ──────────────────────────────────────────────────────────────
+
+from the_keep.services import card_builder as cb
+from .models import ForgedCardDesignImage
+
+
+@override_settings(MEDIA_ROOT=_TTS_MEDIA)
+class ForgeCardBuilderTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.signals import user_logged_in
+        from the_gatehouse.signals import user_logged_in_handler
+        user_logged_in.disconnect(user_logged_in_handler)
+        self.addCleanup(user_logged_in.connect, user_logged_in_handler)
+        Language.objects.create(code='en', name='English')
+        self.user = User.objects.create_user(username='cardsmith', password='pw')
+        self.designer = Profile.objects.get(user=self.user)
+        Profile.objects.filter(pk=self.designer.pk).update(group='D', player_onboard=True, forge_onboard=True,
+                                                           tester=True, tester_onboard=True)
+        self.keep = KeepFaction.objects.create(title='Card Fox', animal='Fox', designer=self.designer,
+                                               component='Faction')
+        self.forged = ForgedFaction.objects.create(designer=self.designer, faction_name='Card Fox',
+                                                   published_post=self.keep)
+        piece = Piece.objects.create(faction=self.forged, type='C', quantity=1, name='Ambush')
+        self.group = ForgedDeckGroup.objects.create(piece=piece, name='Ambush')
+        self.card = ForgedCard.objects.create(group=self.group, name='Old', front_image=_png('a.png'))
+        self.keep_piece = KeepPiece.objects.create(parent=self.keep, name='Ambush', type='C', quantity=1)
+        self.client.force_login(self.user)
+        self.url = reverse('forge-card-builder', args=[self.card.pk])
+
+    def _save(self, design):
+        body = {'design': design}
+        return self.client.post(self.url, json.dumps(body), content_type='application/json',
+                                HTTP_ACCEPT='application/json', HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+    def _upload(self):
+        return self.client.post(reverse('forge-card-builder-image', args=[self.card.pk]),
+                                {'image': _image_upload(40, 20), 'slot': 'art'}, HTTP_ACCEPT='application/json',
+                                HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+    def _built_card(self):
+        key = self._upload().json()['image']['key']
+        design = cb.default_design(title='Fox Raid')
+        design['elements'][0]['image'] = key
+        response = self._save(design)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.card.refresh_from_db()
+        return key
+
+    def test_save_renders_the_front(self):
+        self._built_card()
+        self.assertEqual(self.card.name, 'Fox Raid')
+        from PIL import Image
+        with Image.open(self.card.front_image.path) as im:
+            self.assertEqual(im.size, (625, 865))
+        self.assertTrue(self.card.design_fingerprint)
+
+    def test_testers_only_and_editors_only(self):
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        Profile.objects.filter(pk=self.designer.pk).update(tester=False)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self._upload().status_code, 403)
+        other = User.objects.create_user(username='intruder', password='pw')
+        Profile.objects.filter(user=other).update(group='D', player_onboard=True, forge_onboard=True,
+                                                  tester=True, tester_onboard=True)
+        self.client.force_login(other)
+        # A fetch gets a real 403, not the redirect a page would.
+        self.assertEqual(self._save(cb.default_design(title='No')).status_code, 403)
+        self.assertEqual(self._upload().status_code, 403)
+
+    def test_new_card_opens_in_the_builder(self):
+        response = self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
+        card = self.group.cards.exclude(pk=self.card.pk).get()
+        self.assertRedirects(response, reverse('forge-card-builder', args=[card.pk]), fetch_redirect_response=False)
+        self.assertTrue(card.front_image)
+
+    def test_new_card_while_busy_makes_nothing(self):
+        from .render_guard import RenderBusy
+        with mock.patch('the_forge.card_views.render_slot', side_effect=RenderBusy):
+            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
+        self.assertEqual(self.group.cards.count(), 1)
+
+    def test_sync_copies_the_design_and_its_images(self):
+        key = self._built_card()
+        forged = ForgedFaction.objects.get(pk=self.forged.pk)
+        entry = build_deck_plan(forged, build_piece_plan(forged))[0]
+        group = apply_deck_entry(entry, self.keep, self.keep_piece)
+        keep_card = group.cards.get()
+        self.assertEqual(keep_card.design, self.card.design)
+        self.assertEqual(keep_card.design_fingerprint, self.card.design_fingerprint)
+        copy = keep_card.design_images.get()
+        self.assertEqual((copy.key, copy.sha), (key, self.card.design_images.get().sha))
+        self.assertNotEqual(copy.image.name, self.card.design_images.get().image.name)
+        # Still in step with its images after the copy: the Keep wouldn't redraw it.
+        self.assertEqual(cb.design_fingerprint(keep_card.design, {copy.key: copy}), keep_card.design_fingerprint)
+
+        # A second sync replaces the Keep's copies rather than piling them up.
+        old_path = copy.image.path
+        ForgedCard.objects.filter(pk=self.card.pk).update(text='changed')
+        forged = ForgedFaction.objects.get(pk=self.forged.pk)
+        apply_deck_entry(build_deck_plan(forged, build_piece_plan(forged))[0], self.keep, self.keep_piece)
+        self.assertEqual(keep_card.design_images.count(), 1)
+        import os
+        self.assertFalse(os.path.exists(old_path))
+
+    def test_clone_copies_the_design_images(self):
+        self._built_card()
+        copy = clone_forged_faction(self.forged)
+        card = ForgedCard.objects.get(group__piece__faction=copy)
+        image = ForgedCardDesignImage.objects.get(card=card)
+        self.assertEqual(card.design, self.card.design)
+        self.assertNotEqual(image.image.name, self.card.design_images.get().image.name)
+        # Same keys and content: the copied front still counts as drawn from it.
+        self.assertEqual(cb.design_fingerprint(card.design, {image.key: image}), card.design_fingerprint)

@@ -208,3 +208,14 @@ def forged_card_upload_path(instance, filename):
         slug_parts=[slug, 'decks', _deck_group_slug(instance.group), 'cards'],
         filename=uuid.uuid4().hex,
     )
+
+
+def forged_card_design_image_upload_path(instance, filename):
+    """A Card Builder source image, kept so the card's design stays editable."""
+    group = instance.card.group
+    faction = _resolve_faction(group)
+    slug = faction.slug if faction else None
+    return upload_path(
+        slug_parts=[slug, 'decks', _deck_group_slug(group), 'cards', 'design'],
+        filename=uuid.uuid4().hex,
+    )
