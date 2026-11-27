@@ -4257,3 +4257,48 @@ class SubmitterEditorTests(_NoLoginSignalMixin, TestCase):
                                'submissions-tab')
         Faction.objects.update(status=StatusChoices.DEVELOPMENT)
         self.assertNotContains(self._tab(self.designer, self.designer), 'Pending Faction')
+
+
+class DiscordDisplayNameTests(TestCase):
+    """Emoji are stripped from each name before choosing, so an emoji-only
+    name falls through to the next one instead of leaving the name blank."""
+
+    def setUp(self):
+        from allauth.socialaccount.models import SocialAccount
+        self.user = User.objects.create_user(username='djangouser')
+        self.social = SocialAccount.objects.create(
+            user=self.user, provider='discord', uid='123',
+            extra_data={'global_name': 'Foxy', 'username': 'foxhandle'},
+        )
+
+    def _name(self, nickname=None, **extra_data):
+        from the_gatehouse.services.discord_oauth import get_discord_display_name
+        if extra_data:
+            self.social.extra_data = extra_data
+            self.social.save()
+        with mock.patch('the_gatehouse.services.discord_oauth.get_ww_guild_nickname',
+                        return_value=nickname):
+            return get_discord_display_name(self.user)
+
+    def test_a_usable_nickname_wins(self):
+        self.assertEqual(self._name('Woodland Fox'), 'Woodland Fox')
+
+    def test_an_emoji_only_nickname_falls_through_to_global_name(self):
+        self.assertEqual(self._name('🦊'), 'Foxy')
+
+    def test_all_emoji_names_fall_through_to_the_discord_username(self):
+        self.assertEqual(self._name('🦊', global_name='✨🦊✨', username='foxhandle'), 'foxhandle')
+
+    def test_emoji_are_stripped_from_a_mixed_name(self):
+        self.assertEqual(self._name('Fox 🦊'), 'Fox')
+
+    def test_no_discord_account_uses_the_django_username(self):
+        from the_gatehouse.services.discord_oauth import get_discord_display_name
+        self.social.delete()
+        self.assertEqual(get_discord_display_name(self.user), 'djangouser')
+
+    def test_clean_display_name(self):
+        from the_gatehouse.services.discord_oauth import clean_display_name
+        for value in (None, '', '   ', '🦊', '👨‍👩‍👧', '❤️'):
+            self.assertIsNone(clean_display_name(value), repr(value))
+        self.assertEqual(clean_display_name(' Fox 🦊 '), 'Fox')
