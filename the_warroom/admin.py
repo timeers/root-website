@@ -30,7 +30,7 @@ class RoundInline(admin.TabularInline):
     model = Round
     fk_name = 'stage'
     extra = 0
-    fields = ('name', 'round_number', 'start_date', 'end_date')
+    fields = ('name', 'round_number', 'start_date', 'end_date', 'league_tournament_id')
 
 class StageInline(admin.TabularInline):
     model = Stage
@@ -213,7 +213,7 @@ class GameAdmin(admin.ModelAdmin):
                 if season_name:
                     series, _ = Tournament.objects.get_or_create(name="Root Digital League")
                     season_instance = get_game_round(
-                        date_registered=date_obj,
+                        date_closed=date_obj,
                         round_name=season_name,
                         tournament=series
                     )

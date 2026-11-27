@@ -1827,6 +1827,12 @@ class Round(models.Model):
         blank=True,
     )
 
+    # The RDL API reports a match's tournament by its numeric id, not its name
+    league_tournament_id = models.CharField(
+        max_length=20, null=True, blank=True, db_index=True,
+        help_text='RDL API tournament id',
+    )
+
     # Grouping lifecycle — scoped to this round, independent of other rounds using the same session
     class GroupingStatusChoices(models.TextChoices):
         PROCESSING = 'processing', 'Processing'

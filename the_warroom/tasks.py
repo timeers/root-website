@@ -17,7 +17,9 @@ from the_gatehouse.utils import format_bulleted_list
 from the_gatehouse.tasks import send_rich_discord_message_task, send_discord_message_task
 
 from .models import Game, Tournament, Stage, Round, CompetitionStatus, EloSystem, EloRating, EloParticipant
-from .services.root_league_api import create_game_from_api, create_efforts_from_api, update_game_from_api
+from .services.root_league_api import (
+    create_game_from_api, create_efforts_from_api, update_game_from_api, UnresolvedLeagueTournament,
+)
 from .services.winrate_service import calculate_and_cache_winrate
 from .services.draft_service import refresh_game_draft_options
 from .services.win_share_service import refresh_game_win_shares
@@ -221,6 +223,14 @@ def update_competition_statuses():
 BASE_URL = "https://rootleague.pliskin.dev/api/match/"
 API_HEADERS = {'Authorization': f'Token {settings.RDL_API_TOKEN}'} if getattr(settings, 'RDL_API_TOKEN', '') else {}
 
+def _error_label(match_data, error):
+    """Error list entry for a failed match; names the tournament id when it couldn't be matched to a round."""
+    label = str(match_data.get('id'))
+    if isinstance(error, UnresolvedLeagueTournament):
+        label = f'{label} ({error})'
+    return label
+
+
 # Imports all games from the last 1 day
 @shared_task
 def import_league_games(limit=25, tournament_name="", days_back=1, date_from=None, date_to=None):
@@ -318,7 +328,7 @@ def import_league_games(limit=25, tournament_name="", days_back=1, date_from=Non
             except Exception as e:
                 print(f"Error importing game {str(match_data.get('id'))}: {e}")
                 error_count += 1
-                error_list.append(league_id)
+                error_list.append(_error_label(match_data, e))
                 continue
         
         # Check if there are more results
@@ -438,6 +448,11 @@ def update_league_games(limit=50, days_back=2, days_cutoff=1, date_from=None, da
         for match_data in results:
             try:
 
+                # Matches still in progress have no close date yet
+                if not match_data.get('date_closed'):
+                    skipped_count += 1
+                    continue
+
                 # Parse dates
                 date_closed = parser.parse(match_data.get('date_closed'))
                 date_modified = parser.parse(match_data.get('date_modified'))
@@ -481,7 +496,7 @@ def update_league_games(limit=50, days_back=2, days_cutoff=1, date_from=None, da
                 import traceback
                 traceback.print_exc()
                 error_count += 1
-                error_list.append(str(match_data.get('id')))
+                error_list.append(_error_label(match_data, e))
                 continue
         
         # Check if there are more results
@@ -491,42 +506,42 @@ def update_league_games(limit=50, days_back=2, days_cutoff=1, date_from=None, da
             time.sleep(0.5)  # 500ms delay between API requests
         offset += limit
 
-        summary = f"Update check complete: {updated_count} updated, {skipped_count} skipped, {error_count} errors"
+    summary = f"Update check complete: {updated_count} updated, {skipped_count} skipped, {error_count} errors"
 
-        # Build fields for summary message
-        fields = []
+    # Build fields for summary message
+    fields = []
 
-        if updated_list:
-            fields.append({
-                'name': 'Updated',
-                'value': format_bulleted_list(updated_list),
-            })
+    if updated_list:
+        fields.append({
+            'name': 'Updated',
+            'value': format_bulleted_list(updated_list),
+        })
 
-        if error_list:
-            error_field = {
-                'name': 'Errors',
-                'value': format_bulleted_list(error_list),
-            }
-            fields.append(error_field)
+    if error_list:
+        error_field = {
+            'name': 'Errors',
+            'value': format_bulleted_list(error_list),
+        }
+        fields.append(error_field)
 
-            # Send error message
-            send_rich_discord_message_task.delay(
-                summary,
-                author_name='RDB Admin',
-                category='report',
-                title='Update Errors',
-                fields=[error_field]
-            )
+        # Send error message
+        send_rich_discord_message_task.delay(
+            summary,
+            author_name='RDB Admin',
+            category='report',
+            title='Update Errors',
+            fields=[error_field]
+        )
 
-        # Send main update summary (only if anything happened)
-        if updated_count > 0 or error_count > 0:
-            send_rich_discord_message_task.delay(
-                summary,
-                author_name='RDB Admin',
-                category='rdl-update',
-                title='RDL Update Check',
-                fields=fields
-            )
+    # Send main update summary (only if anything happened)
+    if updated_count > 0 or error_count > 0:
+        send_rich_discord_message_task.delay(
+            summary,
+            author_name='RDB Admin',
+            category='rdl-update',
+            title='RDL Update Check',
+            fields=fields
+        )
 
     print(summary)
     return summary
