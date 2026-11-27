@@ -8739,11 +8739,16 @@ class ComponentsSheetLayoutEngine:
 # ---------- Forged custom-deck cards PDF ----------
 
 class ForgedCardsLayoutEngine:
-    """Lays out as many uploaded card fronts as fit on a landscape letter
-    page at the SetupCardLayoutEngine physical dimensions (poker card /
-    mini-tarot size). Cards are tiled edge-to-edge with no gutters so a
-    print shop can guillotine along straight gridlines, then the whole
-    grid is centered on the page.
+    """Lays out as many card fronts as fit on a landscape letter page at the
+    SetupCardLayoutEngine physical dimensions (poker card / mini-tarot size).
+    Cards are tiled edge-to-edge with no gutters so a print shop can guillotine
+    along straight gridlines, then the whole grid is centered on the page.
+
+    A card built in the Card Builder is drawn from its design, as vectors: crisp
+    text, its SVG artwork shared across the sheet, uploaded art at print DPI
+    (the_keep/services/card_builder.draw_design). Any other card, or one whose
+    front was uploaded by hand since (that clears design_fingerprint), is its
+    front image.
     """
 
     PAGE_MARGIN = 0.25 * inch
@@ -8761,7 +8766,8 @@ class ForgedCardsLayoutEngine:
         self.grid_origin_x = (self.page_w - grid_w) / 2
         self.grid_origin_y = (self.page_h - grid_h) / 2
 
-    def _iter_card_image_paths(self):
+    def _iter_cards(self):
+        """(card, front image path) for every card with a front on disk."""
         from .models import ForgedDeckGroup
         groups = (
             ForgedDeckGroup.objects
@@ -8769,16 +8775,16 @@ class ForgedCardsLayoutEngine:
             .order_by('piece__pk')
         )
         for group in groups:
-            for card in group.cards.all().order_by('order'):
+            for card in group.cards.all().order_by('order').prefetch_related('design_images'):
                 img = card.front_image
                 if not img:
                     continue
                 path_val = getattr(img, 'path', None) or (img if isinstance(img, str) else None)
                 if path_val and os.path.exists(path_val):
-                    yield path_val
+                    yield card, path_val
 
     def has_cards(self):
-        return any(True for _ in self._iter_card_image_paths())
+        return any(True for _ in self._iter_cards())
 
     def _card_origin(self, slot_index):
         """Top-down reading order: row 0 is the top of the page, col 0 is left."""
@@ -8789,9 +8795,14 @@ class ForgedCardsLayoutEngine:
         y = self.grid_origin_y + (self.rows - 1 - row) * CARD_SLOT_H
         return x, y
 
-    def _draw_card(self, c, path, x, y):
+    def _draw_card(self, c, card, path, x, y):
         # No corner radius — cards butt against each other and get cut along
         # straight gridlines.
+        if card.design and card.design_fingerprint:
+            from the_keep.services.card_builder import draw_design
+            images = {image.key: image for image in card.design_images.all()}
+            draw_design(c, card.design, images, x, y, dpi=_canvas_target_dpi(c) or PRINT_DPI)
+            return
         scaled = _scaled_for_canvas(c, path, CARD_SLOT_W, CARD_SLOT_H)
         c.drawImage(
             scaled, x, y,
@@ -8805,9 +8816,9 @@ class ForgedCardsLayoutEngine:
         per_page = self.cols * self.rows
         any_drawn = False
         slot_on_page = 0
-        for path in self._iter_card_image_paths():
+        for card, path in self._iter_cards():
             x, y = self._card_origin(slot_on_page)
-            self._draw_card(c, path, x, y)
+            self._draw_card(c, card, path, x, y)
             any_drawn = True
             slot_on_page += 1
             if slot_on_page >= per_page:

@@ -32,6 +32,7 @@ both places. See docs/card-builder.md.
 import copy
 import hashlib
 import json
+import os
 import re
 import secrets
 from io import BytesIO
@@ -40,7 +41,7 @@ from . import card_deck
 
 DESIGN_VERSION = 1
 # Bump to re-render every built card (the fingerprint includes it).
-CARD_BUILDER_RENDER_VERSION = 1
+CARD_BUILDER_RENDER_VERSION = 2
 
 # A ceiling on stored source images per card, not a choice offered to users: the
 # builder has one image per slot (background, art), and later formats may add a
@@ -157,6 +158,10 @@ def migrate_design(design):
             el.pop('crop', None)
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 el.update(x=box[0], y=box[1], w=box[2])
+    # Deck costs were capped at 5 before the boards (1-4) came in.
+    craft = (design.get('deck') or {}).get('craft') if isinstance(design.get('deck'), dict) else None
+    if isinstance(craft, dict) and isinstance(craft.get('cost'), list):
+        craft['cost'] = [c for c in craft['cost'] if c in card_deck.COSTS][:card_deck.MAX_COST]
     return design
 
 
@@ -289,6 +294,8 @@ def design_fingerprint(design, images):
         'd': design,
         'i': sorted((key, images[key].sha) for key in used if key in images),
     }
+    if (design or {}).get('format') == 'deck':
+        payload['a'] = card_deck.assets_digest()   # new or edited artwork redraws it
     return hashlib.md5(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -325,37 +332,75 @@ def fitted_size(text, font, size, max_w):
 
 # ---------- Rendering ----------
 
-def _draw_image(c, image, rect, card_h, dpi):
-    """Draw `image` (a design-image row) at `rect` (points, top-left origin). The
-    page's edge trims anything past the card."""
+def _prepare_cropped_image(src_path, box, draw_w, draw_h, dpi):
+    """The `box` (left, top, right, bottom, pixels) of src, scaled for drawing at
+    draw_w x draw_h points at `dpi`: cached like pdf_engine._prepare_scaled_image."""
+    import tempfile
+    from PIL import Image
+    target = (max(1, int(round(draw_w * dpi / 72))), max(1, int(round(draw_h * dpi / 72))))
+    with open(src_path, 'rb') as f:
+        digest = hashlib.md5(f.read()).hexdigest()[:12]
+    cache_dir = os.path.join(tempfile.gettempdir(), 'forge_scaled')
+    os.makedirs(cache_dir, exist_ok=True)
+    key = '_'.join(str(int(v)) for v in box)
+    out_path = os.path.join(cache_dir, f'{digest}_crop{key}_{target[0]}x{target[1]}.png')
+    if not os.path.exists(out_path):
+        with Image.open(src_path) as im:
+            im = im.convert('RGBA' if im.mode in ('P', 'LA', 'RGBA') else 'RGB').crop(box)
+            im.thumbnail(target, Image.LANCZOS)
+            im.save(out_path, optimize=True)
+    return out_path
+
+
+def _draw_image(c, image, rect, card_w, card_h, dpi):
+    """Draw `image` (a design-image row) at `rect` (points, top-left origin). Only
+    the part on the card is embedded: art hanging off it (Custom art, or a cover-
+    fitted background) would otherwise go into the PDF whole, on every card of a
+    sheet."""
     from the_forge.pdf_engine import _prepare_scaled_image
     x, y, dw, dh = rect
-    path = _prepare_scaled_image(image.image.path, dw, dh, dpi=dpi)
-    c.drawImage(path, x, card_h - y - dh, dw, dh, mask='auto')
+    vx0, vy0 = max(x, 0), max(y, 0)
+    vx1, vy1 = min(x + dw, card_w), min(y + dh, card_h)
+    if vx1 <= vx0 or vy1 <= vy0:
+        return
+    if (vx0, vy0, vx1, vy1) == (x, y, x + dw, y + dh):
+        path = _prepare_scaled_image(image.image.path, dw, dh, dpi=dpi)
+    else:
+        sx, sy = image.width / dw, image.height / dh
+        box = (round((vx0 - x) * sx), round((vy0 - y) * sy), round((vx1 - x) * sx), round((vy1 - y) * sy))
+        path = _prepare_cropped_image(image.image.path, box, vx1 - vx0, vy1 - vy0, dpi)
+    c.drawImage(path, vx0, card_h - vy1, vx1 - vx0, vy1 - vy0, mask='auto')
 
 
-def render_design_pdf(design, images):
-    """One-page PDF of the card. `images` maps key -> design-image row."""
+def draw_design(c, design, images, x=0, y=0, dpi=None):
+    """Draw a card onto any canvas with its bottom-left corner at (x, y): a page
+    of its own, or a cell of a printed sheet. Everything is clipped to the card,
+    so nothing spills onto its neighbours. `images` maps key -> design-image row."""
     import the_forge.pdf_engine  # noqa: F401  (registers the card's fonts)
     from the_forge.pdf_engine import CARD_PREVIEW_DPI
     from reportlab.lib.colors import HexColor
-    from reportlab.pdfgen import canvas
 
+    dpi = dpi or CARD_PREVIEW_DPI
     w, h = card_size()
-    buf = BytesIO()
-    c = canvas.Canvas(buf, pagesize=(w, h))
+    # The clip comes first, so the page has content before any SVG form begins.
+    c.saveState()
+    clip = c.beginPath()
+    clip.rect(x, y, w, h)
+    c.clipPath(clip, stroke=0, fill=0)
+    c.translate(x, y)
+
     background = design['background']
     c.setFillColor(HexColor(background['color']))
     c.rect(0, 0, w, h, stroke=0, fill=1)
     bg = images.get(background.get('image'))
     if bg and bg.width and bg.height:
         _draw_image(c, bg, cover_rect((0, 0, w, h), bg.width, bg.height, background.get('offset', 0.5)),
-                    h, CARD_PREVIEW_DPI)
+                    w, h, dpi)
 
     for el in design['elements']:
         img = images.get(el.get('image')) if el['type'] == 'image' else None
         if img and img.width and img.height:
-            _draw_image(c, img, art_rect(el, img.width, img.height, w, h), h, CARD_PREVIEW_DPI)
+            _draw_image(c, img, art_rect(el, img.width, img.height, w, h), w, h, dpi)
         elif el['type'] == 'text' and el['text']:
             font = FONTS[el['font']]
             size = fitted_size(el['text'], el['font'], el['size'], w * (1 - 2 * TITLE_MARGIN))
@@ -363,7 +408,17 @@ def render_design_pdf(design, images):
             c.setFont(font, size)
             c.drawCentredString(w / 2, h - el['y'] * h, el['text'])
     if design.get('format') == 'deck' and design.get('deck'):
-        card_deck.render(c, design, images, w, h, CARD_PREVIEW_DPI)
+        card_deck.render(c, design, images, w, h, dpi)
+    c.restoreState()
+
+
+def render_design_pdf(design, images):
+    """One-page PDF of the card. `images` maps key -> design-image row."""
+    from reportlab.pdfgen import canvas
+    w, h = card_size()
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=(w, h))
+    draw_design(c, design, images)
     c.showPage()
     c.save()
     return buf.getvalue()
@@ -453,6 +508,9 @@ def deck_config():
                    'instruction': card_deck.INSTRUCTION_MAX, 'text': card_deck.TEXT_MAX},
         'default_instruction': card_deck.DEFAULT_INSTRUCTION,
         'reward_slots': card_deck.REWARD_SLOTS,
+        'side_cost_icon': card_deck.SIDE_COST_ICON, 'side_cost_stagger': card_deck.SIDE_COST_STAGGER,
+        'top_cost_pad': card_deck.TOP_COST_PAD, 'top_cost_icon': card_deck.TOP_COST_ICON,
+        'side_board_suit': card_deck.SIDE_BOARD_SUIT,
         # The Forge rich-text editor's buttons the description offers.
         'rich_buttons': ['bold', 'italic', 'bolditalic'],
     }

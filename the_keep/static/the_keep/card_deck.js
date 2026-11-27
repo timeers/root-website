@@ -22,10 +22,12 @@
     const deck = design.deck;
     const items = [];
 
+    const dims = (name) => (A[name] ? [A[name].w, A[name].h] : null);
+    const size = (name, fw, fh) => dims(name) || [fw, fh];
     const img = (key, name, x, y, w, h) => {
-      const a = A[name];
-      if (!a) return false;
-      const [cx, cy, cw, ch] = contain(x, y, w, h, a.w, a.h);
+      const d = dims(name);
+      if (!d) return false;
+      const [cx, cy, cw, ch] = contain(x, y, w, h, d[0], d[1]);
       items.push({ t: 'img', k: key, src: name, x: cx, y: cy, w: cw, h: ch });
       return true;
     };
@@ -34,29 +36,27 @@
       items.push({ t: 'img', k: key, src: name, x, y, w, h });
       return true;
     };
-    const lineX = (text, style, size, x, anchor) => {
-      const width = T().unitWidth(text, style) * size;
+    // card_deck._art: artwork filling the rect, or a drawn stand-in.
+    const art = (key, name, x, y, w, h, fill, stroke, sw = 0.6, r = 1.0) => {
+      if (A[name]) items.push({ t: 'img', k: key, src: name, x, y, w, h });
+      else items.push({ t: 'rect', k: key, x, y, w, h, r, fill, stroke, sw });
+    };
+    const lineX = (text, style, sz, x, anchor) => {
+      const width = T().unitWidth(text, style) * sz;
       return anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
     };
-    const text = (key, str, style, size, x, baseline, anchor = 'start', fill = cfg.ink) => {
-      items.push({ t: 'text', k: key, text: str, style, size, x: lineX(str, style, size, x, anchor), y: baseline, fill });
+    const text = (key, str, style, sz, x, baseline, anchor = 'start', fill = cfg.ink) => {
+      items.push({ t: 'text', k: key, text: str, style, size: sz, x: lineX(str, style, sz, x, anchor), y: baseline, fill });
     };
-    const costIcon = (key, cost, x, y, size) => {
-      if (!img(key, `cost/${cost}`, x, y, size, size)) {
-        items.push({ t: 'rect', k: key, x, y, w: size, h: size, r: size * 0.15,
-                     fill: C.wild, stroke: C.plank_edge, sw: 0.5 });
-        text(key + '-q', '?', 'b', size * 0.7, x + size / 2, y + size * 0.75, 'middle');
-      }
+    const para = (key, laid, x, top, w, clip) => {
+      const item = { t: 'para', k: key, laid, x, top, w, fill: cfg.ink };
+      if (laid.overflow) item.clip = clip;
+      items.push(item);
     };
-    const plank = (key, name, x, y, w, h) => {
-      if (!imgStretch(key, name, x, y, w, h)) {
-        items.push({ t: 'rect', k: key, x, y, w, h, r: 1.5, fill: C.plank, stroke: C.plank_edge, sw: 0.6 });
-      }
-    };
-    const box = (key, style, x, y, w, h) => {
-      if (!imgStretch(key, `box/${style}`, x, y, w, h)) {
-        items.push({ t: 'rect', k: key, x, y, w, h, r: 1, fill: style === 'stone' ? C.stone : C.parchment,
-                     stroke: C.box_edge, sw: 0.8 });
+    const costIcon = (key, cost, x, y, sz) => {
+      if (!img(key, `cost/${cost}`, x, y, sz, sz)) {
+        items.push({ t: 'rect', k: key, x, y, w: sz, h: sz, r: sz * 0.15, fill: C.wild, stroke: C.plank_edge, sw: 0.5 });
+        text(key + '-q', '?', 'b', sz * 0.7, x + sz / 2, y + sz * 0.75, 'middle');
       }
     };
     const bar = () => {
@@ -75,18 +75,18 @@
       const unit = T().unitWidth(title, 'lum');
       return unit <= 0 ? L.title.size : Math.max(L.title.min, Math.min(L.title.size, maxW / unit));
     };
-    const reward = (key, kind, src, x, y, size) => {
-      if (kind === 'item') img(key, `reward/item/${src.item}`, x, y, size, size);
-      else if (kind === 'card') img(key, 'reward/card', x, y, size, size);
+    const reward = (key, kind, src, x, y, sz) => {
+      if (kind === 'item') img(key, `reward/item/${src.item}`, x, y, sz, sz);
+      else if (kind === 'card') img(key, 'reward/card', x, y, sz, sz);
       else if (kind === 'vp') {
         if (A['reward/vp']) {
-          img(key, 'reward/vp', x, y, size, size);
-          text(key + '-n', `+${src.value}`, 'b', size * 0.42, x + size / 2, y + size * 0.62, 'middle');
+          img(key, 'reward/vp', x, y, sz, sz);
+          text(key + '-n', `+${src.value}`, 'b', sz * 0.42, x + sz / 2, y + sz * 0.62, 'middle');
         } else {
-          img(key, `reward/vp/${src.value}`, x, y, size, size);
+          img(key, `reward/vp/${src.value}`, x, y, sz, sz);
         }
       } else if (kind === 'image') {
-        const [cx, cy, cw, ch] = contain(x, y, size, size, src.width, src.height);
+        const [cx, cy, cw, ch] = contain(x, y, sz, sz, src.width, src.height);
         items.push({ t: 'img', k: key, upload: src.key, x: cx, y: cy, w: cw, h: ch });
       }
     };
@@ -102,83 +102,96 @@
       }
       return out;
     };
-    // card_deck._grow_box
-    const growBox = (spec, style, title, body) => {
-      const x0 = spec.left * W, x1 = spec.right * W;
-      const padX = spec.pad_x * W, padY = spec.pad_y * H;
-      const innerW = x1 - x0 - 2 * padX;
-      const maxInnerH = spec.max_h * H - 2 * padY;
-      const tSize = title ? titleSize(title, innerW) : 0;
-      const titleH = tSize;
+    // card_deck._fixed_box
+    const fixedBox = (spec, style, title, body) => {
+      const name = `box/${style}`;
+      const [bw, bh] = size(name, spec.fallback[0] * W, spec.fallback[1] * H);
+      const x0 = 'right' in spec ? spec.right * W - bw : spec.cx * W - bw / 2;
+      const y0 = spec.bottom * H - bh;
+      art('box', name, x0, y0, bw, bh, style === 'stone' ? C.stone : C.parchment, C.box_edge, 0.8);
+      const padX = spec.pad_x * bw, padY = spec.pad_y * bh;
+      const ix = x0 + padX, iy = y0 + padY, iw = bw - 2 * padX, ih = bh - 2 * padY;
+      const tSize = title ? titleSize(title, iw) : 0;
       let gap = title ? L.title.gap * H : 0;
-      let bodyH = 0, laid = null, rewards = null, instr = null;
+      const room = Math.max(ih - tSize - gap, 0);
+      let bodyH = 0, laid = null, rewards = null, instr = null, icon = 0;
       if (body[0] === 'para' && body[1]) {
-        laid = T().layout(body[1], innerW, maxInnerH - titleH - gap, L.text.size, L.text.min);
-        bodyH = laid.height;
+        laid = T().layout(body[1], iw, room, L.text.size, L.text.min);
+        bodyH = Math.min(laid.height, room);
       } else if (body[0] === 'rewards') {
         rewards = body[1];
-        const icon = L.rewards.icon * W;
+        icon = Math.min(L.rewards.icon * W, room);
         if (body[2]) instr = T().layout(body[2], L.rewards.instruction_w * W, icon, L.rewards.instruction_size, L.text.min);
         bodyH = (rewards.length || (instr && instr.lines.length)) ? icon : 0;
       }
       if (!bodyH) gap = 0;
-      const contentH = titleH + gap + bodyH;
-      const boxH = Math.min(Math.max(contentH + 2 * padY, spec.min_h * H), spec.max_h * H);
-      const top = spec.bottom * H - boxH;
-      box('box', style, x0, top, x1 - x0, boxH);
-      let y = top + (boxH - contentH) / 2;
+      const contentH = tSize + gap + bodyH;
+      let y = iy + Math.max(ih - contentH, 0) / 2;
+      const clip = [x0, y0, bw, bh];
       if (title) {
-        text('title', title, 'lum', tSize, (x0 + x1) / 2, y + T().ASCENT * tSize, 'middle');
-        y += titleH + gap;
+        text('title', title, 'lum', tSize, x0 + bw / 2, y + T().ASCENT * tSize, 'middle');
+        y += tSize + gap;
       }
       if (laid && laid.lines.length) {
-        items.push({ t: 'para', k: 'text', laid, x: x0 + padX, top: y, w: innerW, fill: cfg.ink });
+        para('text', laid, ix, y, iw, clip);
       } else if (body[0] === 'rewards' && bodyH) {
-        const icon = L.rewards.icon * W, rgap = L.rewards.gap * W;
+        const rgap = L.rewards.gap * W;
         const instrW = instr && instr.lines.length ? instr.width : 0;
         const rowW = rewards.length * icon + Math.max(rewards.length - 1, 0) * rgap
           + (instrW && rewards.length ? rgap + instrW : instrW);
-        let x = (x0 + x1) / 2 - rowW / 2;
+        let x = x0 + bw / 2 - rowW / 2;
         rewards.forEach(([kind, src], i) => {
           reward(`reward-${i + 1}`, kind, src, x, y, icon);
           x += icon + rgap;
         });
-        if (instrW) {
-          items.push({ t: 'para', k: 'instruction', laid: instr, x, top: y + (icon - instr.height) / 2, w: instrW, fill: cfg.ink });
-        }
+        if (instrW) para('instruction', instr, x, y + (icon - instr.height) / 2, instrW, clip);
       }
     };
+    // card_deck._costs: the top board for the count, the suit's side board with
+    // the icons staggered (SIDE_COST_STAGGER).
     const costs = () => {
-      const cost = deck.craft.cost;
+      const cost = deck.craft.cost.slice(0, cfg.limits.cost);
       if (!cost.length) return;
-      let s = L.top_cost;
-      let icon = s.icon * W, gap = s.gap * W, pad = s.pad * W;
-      const w = cost.length * icon + (cost.length - 1) * gap + 2 * pad;
-      let x = s.right * W - w, y = s.top * H;
-      plank('top-plank', 'plank/top', x, y, w, icon + 2 * pad);
-      cost.forEach((c, i) => costIcon(`top-cost-${i}`, c, x + pad + i * (icon + gap), y + pad, icon));
-      s = L.side_cost;
-      icon = s.icon * W; gap = s.gap * W; pad = s.pad * W;
-      const h = cost.length * icon + (cost.length - 1) * gap + 2 * pad;
+      const n = cost.length;
+      const t = L.top_cost;
+      let name = `plank/top/${n}`;
+      let [w, h] = size(name, n * t.fallback_slot * W, t.fallback_h * H);
+      let x = t.right * W - w, y = t.top * H;
+      art('top-plank', name, x, y, w, h, C.plank, C.plank_edge, 0.6, 1.5);
+      let icon = h * cfg.top_cost_icon;
+      const innerX = x + cfg.top_cost_pad * w, innerW = w * (1 - 2 * cfg.top_cost_pad);
+      cost.forEach((c, i) => {
+        const cx = innerX + innerW * (i + 0.5) / n;
+        costIcon(`top-cost-${i}`, c, cx - icon / 2, y + (h - icon) / 2, icon);
+      });
+      const s = L.side_cost;
+      const suit = cfg.side_board_suit[deck.suit] || deck.suit;
+      name = `plank/side/${suit}`;
+      [w, h] = size(name, s.fallback[0] * W, s.fallback[1] * H);
       x = s.left * W; y = s.bottom * H - h;
-      plank('side-plank', 'plank/side', x, y, icon + 2 * pad, h);
-      cost.forEach((c, i) => costIcon(`side-cost-${i}`, c, x + pad, y + pad + i * (icon + gap), icon));
+      art('side-plank', name, x, y, w, h, C.plank, C.plank_edge, 0.6, 1.5);
+      icon = cfg.side_cost_icon * w;
+      cfg.side_cost_stagger[n - 1].forEach(([fx, fy], i) => {
+        costIcon(`side-cost-${i}`, cost[i], x + fx * w - icon / 2, y + fy * h - icon / 2, icon);
+      });
     };
 
     if (deck.kind === 'dominance') {
       items.push({ t: 'rect', k: 'paper', x: 0, y: 0, w: W, h: H, fill: C.dominance_paper });
       bar();
-      imgStretch('template', `dominance/${deck.suit}`, 0, 0, W, H);
+      const template = imgStretch('template', `dominance/${deck.suit}`, 0, 0, W, H);
       suitCircle();
       barText();
-      const s = L.dominance_box;
-      const x0 = s.left * W, x1 = s.right * W, top = s.top * H, bottom = s.bottom * H;
-      if (!A[`dominance/${deck.suit}`]) box('box', 'stone', x0, top, x1 - x0, bottom - top);
-      const padX = s.pad_x * W, padY = s.pad_y * H;
+      if (!template) {
+        const spec = L.dominance_box;
+        const [bw, bh] = size('box/stone', spec.fallback[0] * W, spec.fallback[1] * H);
+        art('box', 'box/stone', spec.cx * W - bw / 2, spec.top * H, bw, bh, C.stone, C.box_edge, 0.8);
+      }
+      const t = L.dominance_text;
+      const tx = t.x * W, ty = t.y * H, tw = t.w * W, th = t.h * H;
       if (deck.text) {
-        const laid = T().layout(deck.text, x1 - x0 - 2 * padX, bottom - top - 2 * padY, L.text.size + 1, L.text.min);
-        items.push({ t: 'para', k: 'text', laid, x: x0 + padX, top: top + (bottom - top - laid.height) / 2,
-                     w: x1 - x0 - 2 * padX, fill: cfg.ink });
+        const laid = T().layout(deck.text, tw, th, L.text.size + 1, L.text.min);
+        para('text', laid, tx, ty + Math.max(th - laid.height, 0) / 2, tw, [tx, ty, tw, th]);
       }
       return items;
     }
@@ -186,13 +199,13 @@
     suitCircle();
     if (deck.kind === 'ambush') {
       barText();
-      growBox(L.ambush_box, 'ambush', '', ['para', deck.text]);
+      fixedBox(L.ambush_box, 'ambush', '', ['para', deck.text]);
       return items;
     }
     costs();
     const craft = deck.craft;
     const body = craft.type === 'item' ? ['rewards', drawableRewards(), craft.instruction] : ['para', deck.text];
-    growBox(L.box, cfg.box_style[craft.type], deck.title, body);
+    fixedBox(L.box, cfg.box_style[craft.type], deck.title, body);
     return items;
   }
 
@@ -202,6 +215,7 @@
       this.group = group;
       this.cfg = cfg;
       this.nodes = new Map();   // key -> node
+      this.clips = new Map();   // key -> <clipPath>
     }
 
     node(item, tag) {
@@ -213,6 +227,22 @@
         this.nodes.set(item.k, n);
       }
       return n;
+    }
+
+    // A <clipPath> for a piece (card_deck renders the same clip), kept by key.
+    clipFor(item) {
+      const id = `cb-clip-deck-${item.k}`;
+      let cp = this.clips.get(item.k);
+      if (!cp) {
+        cp = document.createElementNS(SVGNS, 'clipPath');
+        cp.setAttribute('id', id);
+        cp.appendChild(document.createElementNS(SVGNS, 'rect'));
+        this.group.ownerSVGElement.querySelector('defs').appendChild(cp);
+        this.clips.set(item.k, cp);
+      }
+      const [x, y, w, h] = item.clip;
+      Renderer.set(cp.firstChild, { x, y, width: w, height: h });
+      return id;
     }
 
     static set(n, attrs) {
@@ -243,6 +273,8 @@
         } else if (item.t === 'para') {
           n = this.node(item, 'text');
           T().draw(n, item.laid, item.x, item.top, item.w, item.fill);
+          // Too long for its box even at the smallest size: trimmed to the box.
+          Renderer.set(n, { 'clip-path': item.clip ? `url(#${this.clipFor(item)})` : null });
         }
         used.add(item.k);
         const next = before ? before.nextSibling : this.group.firstChild;

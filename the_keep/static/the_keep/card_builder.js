@@ -164,6 +164,7 @@
   const deckLayer = el('g', { id: 'cb-deck' }, content);
   const deckRenderer = new CardDeck.Renderer(deckLayer, config.deck);
   const isDeck = () => design.format === 'deck' && !!design.deck;
+  let deckOverflow = false;     // the card's text is too long for its box (card_text overflow)
 
   function placeImage(node, img, rect) {
     if (!img) {
@@ -238,8 +239,14 @@
     }
     // A Deck card's bars, boxes and text, over everything else (card_deck.js).
     if (deckLayer.parentNode !== content || content.lastChild !== deckLayer) content.appendChild(deckLayer);
-    if (isDeck()) deckRenderer.render(CardDeck.displayList(design, images, W, H, config.deck), images);
-    else deckRenderer.clear();
+    if (isDeck()) {
+      const pieces = CardDeck.displayList(design, images, W, H, config.deck);
+      deckOverflow = pieces.some(p => p.t === 'para' && p.laid.overflow);
+      deckRenderer.render(pieces, images);
+    } else {
+      deckOverflow = false;
+      deckRenderer.clear();
+    }
   }
 
   function handle(x, y, id, part) {
@@ -950,6 +957,7 @@
     const show = { craftable, item, description: !item };
     document.querySelectorAll('[data-deck-show]').forEach(g => { g.hidden = !show[g.dataset.deckShow]; });
     $('cb-deck-text-label').textContent = d.kind === 'dominance' ? 'Win condition' : 'Description';
+    $('cb-deck-text-overflow').hidden = !deckOverflow;
     setValue($('cb-deck-title'), d.title);
     setValue($('cb-deck-instruction'), d.craft.instruction);
     document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {

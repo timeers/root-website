@@ -6,7 +6,7 @@
    CardText.ready()            resolves once the four faces have loaded (until
                                then canvas measures a fallback font)
    CardText.layout(html, maxW, maxH, sizeMax, sizeMin)
-                               -> {size, height, width, lines: [{width, pieces: [[text, style, x]]}]}
+                               -> {size, height, width, overflow, lines: [{width, pieces: [[text, style, x]]}]}
    CardText.draw(textNode, laid, x, top, width, color)
                                fills an SVG <text> with one <tspan> per piece */
 (function () {
@@ -116,11 +116,11 @@
   function layout(html, maxW, maxH, sizeMax, sizeMin) {
     const paras = paragraphs(parseRuns(html));
     let size = sizeMax;
-    let result;
+    let result, fits;
     for (;;) {
       result = wrap(paras, size, maxW);
       const widest = Math.max(0, ...result.lines.map(l => l[1]));
-      const fits = blockHeight(result.lines.length, size) <= maxH + WIDTH_TOLERANCE && widest <= maxW + WIDTH_TOLERANCE;
+      fits = blockHeight(result.lines.length, size) <= maxH + WIDTH_TOLERANCE && widest <= maxW + WIDTH_TOLERANCE;
       if (fits || size - SIZE_STEP < sizeMin - 1e-9) break;
       size = Math.round((size - SIZE_STEP) * 10000) / 10000;
     }
@@ -137,7 +137,8 @@
       return { width: lineW, pieces };
     });
     if (!lines.some(l => l.pieces.length)) lines = [];
-    return { size, height: blockHeight(lines.length, size), width: Math.max(0, ...lines.map(l => l.width)), lines };
+    return { size, height: blockHeight(lines.length, size), width: Math.max(0, ...lines.map(l => l.width)), lines,
+             overflow: lines.length > 0 && !fits };
   }
 
   // Fill an SVG <text> with the layout, centred across [x, x + width], the block

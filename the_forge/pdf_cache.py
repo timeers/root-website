@@ -194,9 +194,14 @@ def fingerprint_cards(faction):
                 card.pk, card.order, card.name or '', card.text or '',
                 card.front_image.name if card.front_image else '',
                 mtime,
+                # Built cards are drawn from their design (vectors).
+                card.design_fingerprint,
             ))
         payload.append(group_entry)
-    return _digest({'groups': payload})
+    # Built cards are drawn by the Card Builder's renderer with its artwork files.
+    from the_keep.services.card_builder import CARD_BUILDER_RENDER_VERSION
+    from the_keep.services.card_deck import assets_digest
+    return _digest({'groups': payload, 'card_builder': [CARD_BUILDER_RENDER_VERSION, assets_digest()]})
 
 
 def _sheet_payload(sheet):

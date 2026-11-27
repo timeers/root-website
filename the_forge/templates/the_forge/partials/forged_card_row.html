@@ -43,14 +43,10 @@
                 data-card-name="{{ card.name|default:'' }}"
                 data-card-text="{{ card.text|default:'' }}"
                 data-card-image="{% if card.front_image %}{{ card.front_image.url }}{% endif %}"
-                data-card-tags='{{ card.tags|json_encode|default:"[]" }}'>
+                data-card-tags='{{ card.tags|json_encode|default:"[]" }}'
+                {% if user.profile.tester %}data-builder-url="{% url 'forge-card-builder' card.id %}"{% endif %}>
           Edit
         </button>
-        {% if user.profile.tester %}
-        <a href="{% url 'forge-card-builder' card.id %}" class="btn btn-outline-primary btn-sm me-2" title="Open in the Card Builder (beta)">
-          <i class="bi bi-postcard"></i><span class="visually-hidden">Card Builder</span>
-        </a>
-        {% endif %}
         <button type="button"
                 class="btn btn-danger btn-sm forged-delete-card-btn"
                 data-card-id="{{ card.id }}"

@@ -183,7 +183,8 @@ def block_height(n_lines, size):
 
 
 def layout(html, max_w, max_h, size_max, size_min):
-    """Lay `html` out within max_w x max_h points: {size, height, width, lines},
+    """Lay `html` out within max_w x max_h points: {size, height, width, lines,
+    overflow},
     each line {width, pieces: [(text, style, x)]} with x from the line's left edge."""
     paras = _paragraphs(parse_runs(html))
     size = size_max
@@ -207,7 +208,8 @@ def layout(html, max_w, max_h, size_max, size_min):
     if not any(line['pieces'] for line in out):
         out = []
     return {'size': size, 'height': block_height(len(out), size),
-            'width': max((l['width'] for l in out), default=0), 'lines': out}
+            'width': max((l['width'] for l in out), default=0), 'lines': out,
+            'overflow': bool(out) and not fits}
 
 
 def draw(c, laid, x, top, width, card_h, color='#000000'):

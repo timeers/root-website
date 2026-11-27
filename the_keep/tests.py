@@ -3525,7 +3525,7 @@ class CardDeckTests(TestCase):
         self.assertEqual((deck['suit'], deck['kind'], deck['craft']['type']), ('fox', 'craftable', 'item'))
         self.assertEqual(deck['bar_color'], cdeck.suit_color('fox'))
         self.assertEqual(len(deck['title']), cdeck.TITLE_MAX)
-        self.assertEqual(deck['craft']['cost'], ['mouse', 'wild', 'mouse', 'wild', 'mouse'])   # no bird, max 5
+        self.assertEqual(deck['craft']['cost'], ['mouse', 'wild', 'mouse', 'wild'])   # no bird, max 4
         self.assertEqual(deck['craft']['rewards'], [{'kind': 'vp', 'value': cdeck.VP_MAX},
                                                     {'kind': 'image', 'image': None}])
         self.assertEqual(deck['craft']['instruction'], cdeck.DEFAULT_INSTRUCTION)
@@ -3542,6 +3542,58 @@ class CardDeckTests(TestCase):
         design['deck']['kind'] = 'ambush'
         self.assertEqual(cb.card_name(design), 'Mouse Ambush')
         self.assertIsNone(cb.card_tags(cb.default_design('custom')))
+
+    def _craftable(self, suit='fox', cost=('mouse',), text=''):
+        design = cb.default_design('deck', title='Sword')
+        design['deck'].update(suit=suit, text=text)
+        design['deck']['craft'].update(type='persistent' if text else 'item', cost=list(cost))
+        return cb.clean_design(design, set())[0]
+
+    def _pieces(self, design):
+        return {i['k']: i for i in cdeck.display_list(design, {}, *cb.card_size())}
+
+    def test_boards_follow_cost_count_and_suit_at_native_size(self):
+        for n in range(1, cdeck.MAX_COST + 1):
+            with self.subTest(costs=n):
+                pieces = self._pieces(self._craftable(cost=['mouse'] * n))
+                top = pieces['top-plank']
+                self.assertEqual(top['src'], f'plank/top/{n}')
+                self.assertEqual((top['w'], top['h']), cdeck._asset_dims(f'plank/top/{n}'))   # drawn at its own size
+        self.assertEqual(self._pieces(self._craftable(suit='bird'))['side-plank']['src'], 'plank/side/bird')
+        self.assertEqual(self._pieces(self._craftable(suit='frog'))['side-plank']['src'], 'plank/side/rabbit')
+        box = self._pieces(self._craftable(text='Rules.'))['box']
+        self.assertEqual((box['src'], box['w'], box['h']), ('box/stone',) + cdeck._asset_dims('box/stone'))
+
+    def test_side_icons_are_one_size_at_the_stagger_positions(self):
+        for n in range(1, cdeck.MAX_COST + 1):
+            with self.subTest(costs=n):
+                pieces = self._pieces(self._craftable(cost=['wild'] * n))
+                board = pieces['side-plank']
+                icons = [pieces[f'side-cost-{i}'] for i in range(n)]
+                size = cdeck.SIDE_COST_ICON * board['w']
+                for icon, (fx, fy) in zip(icons, cdeck.SIDE_COST_STAGGER[n - 1]):
+                    self.assertAlmostEqual(icon['w'], size)
+                    self.assertAlmostEqual(icon['x'] + icon['w'] / 2, board['x'] + fx * board['w'])
+                    self.assertAlmostEqual(icon['y'] + icon['h'] / 2, board['y'] + fy * board['h'])
+
+    def test_old_five_cost_designs_still_draw(self):
+        design = self._craftable(cost=['mouse'] * 4)
+        design['deck']['craft']['cost'] = ['mouse'] * 5   # saved before the cap
+        pieces = self._pieces(design)
+        self.assertEqual(pieces['top-plank']['src'], 'plank/top/4')
+        self.assertEqual(cb.migrate_design(design)['deck']['craft']['cost'], ['mouse'] * 4)
+
+    def test_text_too_long_for_its_box_is_flagged_and_clipped(self):
+        pieces = self._pieces(self._craftable(text='Far too many words for one small box. ' * 12))
+        self.assertTrue(pieces['text']['laid']['overflow'])
+        self.assertEqual(pieces['text']['clip'], [pieces['box'][k] for k in ('x', 'y', 'w', 'h')])
+        self.assertFalse(self._pieces(self._craftable(text='Short.'))['text']['laid']['overflow'])
+
+    def test_artwork_changes_change_the_fingerprint(self):
+        design = self._craftable()
+        before = cb.design_fingerprint(design, {})
+        with mock.patch('the_keep.services.card_deck.assets_digest', return_value='changed'):
+            self.assertNotEqual(cb.design_fingerprint(design, {}), before)
 
     def test_every_kind_renders(self):
         W, H = cb.card_size()

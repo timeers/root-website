@@ -136,16 +136,39 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 - shrinks in 0.25 pt steps to fit its box;
 - each run measured once at 1 pt and scaled, so the two sides break lines identically.
 
-**Artwork:** files go in `the_keep/static/card_builder/deck/`, named as below, each as `.png` (preferred for anything textured) or `.svg` (flat icons only, text as outlines). A missing piece falls back to an existing site image or a plain drawn shape. Bump `CARD_BUILDER_RENDER_VERSION` after replacing artwork, so built cards redraw.
+**Artwork:** files go in `the_keep/static/card_builder/deck/`, named as below, each as `.svg` or `.png` (a PNG is taken as 300 dpi).
+- **Drawn at native size.** Every piece is drawn at its own size and never stretched. The SVGs are drawn at card scale in mm (the card is 63.5 × 88 mm), so `LAYOUT` only says where each piece goes.
+- **Fallbacks.** A missing piece falls back to an existing site image, or a drawn shape at `LAYOUT`'s fallback size.
+- **Fingerprinting.** The artwork files are part of a Deck card's fingerprint. After adding or editing artwork:
+  1. restart the server (`card_deck.asset` caches lookups);
+  2. run `python manage.py render_card_fronts` to redraw built cards' saved fronts;
+  3. on deploy, run `collectstatic` as usual.
+- **SVG checks.** SVGs must avoid filters, masks, embedded bitmaps and live text (svglib, the server's renderer, can't draw them reliably). The crafting boards were checked against Chrome and match.
 
 | File | What | Fallback |
 |---|---|---|
 | `suit/{fox,rabbit,mouse,bird,frog}` | the suit circle, top left | `images/tags/*_Tag.png` |
 | `cost/{mouse,fox,rabbit,frog,wild}` | crafting-cost icons | `pdf/inline/*_craft.png`, Frog tag, a "?" tile |
-| `plank/top`, `plank/side` | the cost planks (stretched to the cost count) | a drawn wooden rect |
-| `box/parchment`, `box/stone`, `box/ambush` | text boxes (stretched vertically to fit) | drawn rects |
+| `plank/top/{1,2,3,4}` | the top-right cost board for that many costs | a drawn wooden rect |
+| `plank/side/{fox,mouse,rabbit,bird}` | the bottom-left cost board, by suit (frog uses rabbit's: `SIDE_BOARD_SUIT`) | a drawn wooden rect |
+| `box/parchment`, `box/stone`, `box/ambush` | text boxes (fixed size; text shrinks to fit, and is trimmed with a warning in the editor if it still doesn't) | ambush: the parchment; else drawn rects |
 | `bar_texture` | optional texture over the top bar's colour | none |
 | `reward/item/{sword,boot,crossbow,hammer,tea,coin,torch,bag}` | item rewards | `pdf/inline/item_*.png` |
 | `reward/vp` | a laurel; "+N" is written over it | `pdf/inline/{N}VP.png` |
 | `reward/card` | draw a card | `pdf/inline/+card.png` |
 | `dominance/{suit}` | the whole Dominance card (over the bar colour) | cream card with a stone box |
+
+**Tuning the cost icons.** Edit these constants at the top of `card_deck.py`; the preview reads them too.
+- `SIDE_COST_STAGGER`: where the icons sit on the bottom-left board for each count, 1–4. Each entry is a list of (x, y) centres as fractions of the board.
+- `SIDE_COST_ICON`: the one icon size, as a fraction of the board's width.
+- `TOP_COST_PAD` and `TOP_COST_ICON`: the top board's inset and icon size.
+
+## Printed card sheets
+
+The Forge's card sheet PDF (`ForgedCardsLayoutEngine`) draws each card **built in the Card Builder** straight from its design, using `card_builder.draw_design` on the sheet:
+- text is real text;
+- SVG artwork stays vector, each file stored once per PDF as a form;
+- uploaded art goes in at 300 dpi, cropped to the part that shows on the card;
+- everything is clipped to the card's cell.
+
+Cards whose front was uploaded by hand are placed as their image, as before. The sheet's cache key includes each card's design fingerprint, the renderer version and the artwork files.

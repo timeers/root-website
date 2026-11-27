@@ -2511,8 +2511,9 @@ from the_keep.services import card_builder as cb
 from .models import ForgedCardDesignImage
 
 
-@override_settings(MEDIA_ROOT=_TTS_MEDIA)
-class ForgeCardBuilderTests(TestCase):
+class _ForgeCardBuilderBase(TestCase):
+    """A designer with a Forge deck of one card, and builder request helpers."""
+
     def setUp(self):
         from django.contrib.auth.signals import user_logged_in
         from the_gatehouse.signals import user_logged_in_handler
@@ -2553,6 +2554,10 @@ class ForgeCardBuilderTests(TestCase):
         self.card.refresh_from_db()
         return key
 
+
+
+@override_settings(MEDIA_ROOT=_TTS_MEDIA)
+class ForgeCardBuilderTests(_ForgeCardBuilderBase):
     def test_save_renders_the_front(self):
         self._built_card()
         self.assertEqual(self.card.name, 'Fox Raid')
@@ -2618,3 +2623,76 @@ class ForgeCardBuilderTests(TestCase):
         self.assertNotEqual(image.image.name, self.card.design_images.get().image.name)
         # Same keys and content: the copied front still counts as drawn from it.
         self.assertEqual(cb.design_fingerprint(card.design, {image.key: image}), card.design_fingerprint)
+
+
+@override_settings(MEDIA_ROOT=_TTS_MEDIA)
+class CardSheetVectorTests(_ForgeCardBuilderBase):
+    """The printable card sheet draws built cards from their design, as vectors."""
+
+    def _sheet(self):
+        from io import BytesIO
+        from .pdf_engine import ForgedCardsLayoutEngine
+        buf = BytesIO()
+        ForgedCardsLayoutEngine(self.forged).build(buf)
+        return buf.getvalue()
+
+    def _deck_card(self, title):
+        card = ForgedCard.objects.create(group=self.group, name='x', front_image=_png('d.png'))
+        self.card, self.url = card, reverse('forge-card-builder', args=[card.pk])
+        design = cb.default_design('deck', title=title)
+        design['deck']['craft']['cost'] = ['mouse']
+        self.assertEqual(self._save(design).status_code, 200)
+        return card
+
+    def test_built_cards_are_vectors_and_uploads_stay_images(self):
+        import fitz
+        self._built_card()                       # Custom: title "Fox Raid" over uploaded art
+        self._deck_card('Sword')
+        self._deck_card('Shield')
+        ForgedCard.objects.create(group=self.group, name='Uploaded', front_image=_png('u.png'))
+        pdf = self._sheet()
+        text = fitz.open(stream=pdf, filetype='pdf')[0].get_text()
+        for title in ('Fox Raid', 'Sword', 'Shield'):
+            self.assertIn(title, text)           # real text, not pixels
+        # Each SVG (top board, fox board, parchment box) is in the PDF once,
+        # however many cards use it.
+        self.assertEqual(pdf.count(b'/Subtype /Form'), 3)
+
+    def test_art_hanging_off_a_card_is_clipped_to_it(self):
+        import fitz
+        from .pdf_engine import CARD_SLOT_W, CARD_SLOT_H, ForgedCardsLayoutEngine
+        key = self._upload().json()['image']['key']
+        design = cb.default_design('custom', title='')
+        design['elements'][0].update(image=key, x=0.5, w=2.0)   # far past the right edge
+        self._save(design)
+        ForgedCard.objects.exclude(pk=self.card.pk).delete()
+        engine = ForgedCardsLayoutEngine(self.forged)
+        page = fitz.open(stream=self._sheet(), filetype='pdf')[0]
+        pix = page.get_pixmap(matrix=fitz.Matrix(1, 1))
+        x0, y0 = engine._card_origin(1)          # the empty cell beside it
+        px = int(x0 + CARD_SLOT_W / 2)
+        py = int(page.rect.height - (y0 + CARD_SLOT_H / 2))
+        self.assertEqual(pix.pixel(px, py), (255, 255, 255))
+
+    def test_sheet_cache_key_follows_designs(self):
+        from .pdf_cache import fingerprint_cards
+        self._built_card()
+        before = fingerprint_cards(self.forged)
+        ForgedCard.objects.filter(pk=self.card.pk).update(design_fingerprint='0' * 32)
+        self.assertNotEqual(fingerprint_cards(self.forged), before)
+
+    def test_render_card_fronts_redraws_only_stale_cards(self):
+        from io import StringIO
+        from django.core.management import call_command
+        self._built_card()
+        self.card.refresh_from_db()
+        fresh = self.card.front_image.name
+        out = StringIO()
+        call_command('render_card_fronts', stdout=out)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.front_image.name, fresh)       # up to date: untouched
+        ForgedCard.objects.filter(pk=self.card.pk).update(design_fingerprint='stale')
+        call_command('render_card_fronts', stdout=out)
+        self.card.refresh_from_db()
+        self.assertNotEqual(self.card.front_image.name, fresh)
+        self.assertNotEqual(self.card.design_fingerprint, 'stale')

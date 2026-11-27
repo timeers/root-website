@@ -115,6 +115,9 @@ card_builder.css, step_progress.js and card_builder.js with it.
                     {% include 'the_forge/partials/richtext_toolbar.html' with allowed_buttons=config.deck.rich_buttons %}
                     <textarea id="cb-deck-text" aria-labelledby="cb-deck-text-label">{{ config.design.deck.text|default:'' }}</textarea>
                 </div>
+                <div class="form-text text-danger" id="cb-deck-text-overflow" hidden>
+                    <i class="bi bi-exclamation-triangle me-1"></i>Too long for the box: shorten the text (it's trimmed on the card).
+                </div>
             </div>
         </section>
 
