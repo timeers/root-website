@@ -27,7 +27,7 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
 </div>
 
 <!-- Board -->
-<div class="position-relative border rounded mb-3" id="mb-board" style="touch-action: pinch-zoom; user-select: none;">
+<div class="position-relative border rounded mb-3" id="mb-board" style="{% if not config.readonly %}touch-action: pinch-zoom; {% endif %}user-select: none;">
     <!-- The art, in a window that clips it when the Buildings step zooms in -->
     <div id="mb-viewport">
         <img src="{% if config.image %}{{ config.image }}{% else %}data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=={% endif %}"

@@ -6741,6 +6741,19 @@ class DraftStatisticsTests(TestCase):
     def _games_counted(self, **params):
         return self._get(threshold=0, **params).context['stats']['games_counted']
 
+    def test_the_content_filter_defaults_to_official_only(self):
+        self._four()
+        fan = self._game([(self.otters, None), (self.lizards, None),
+                          (self.birds, None), (self.mice, None)], leftover=self.cats)
+        Game.objects.exclude(pk=fan.pk).update(official=True)
+        Game.objects.filter(pk=fan.pk).update(official=False)
+        response = self._get(threshold=0)
+        self.assertEqual(response.context['form']['official'].value(), 'true')
+        self.assertEqual(response.context['stats']['games_counted'], 1)
+        self.assertFalse(response.context['has_filters'])
+        # "All Games" (an empty choice) is kept, not replaced by the default.
+        self.assertEqual(self._games_counted(official=''), 2)
+
     def test_the_factions_filter_counts_drafts_where_it_was_left_over(self):
         """The fix: "in the draft", not just played. Lizards are the leftover."""
         self._four()

@@ -377,13 +377,16 @@ def draft_statistics(request):
     available, per seat and overall, for the filtered games.
 
     The player count always applies (default 4): a seat only means one draft
-    position within one player count. Reads the SeatDraftOption cache through
+    position within one player count. Content defaults to official only. Reads the SeatDraftOption cache through
     draft_stats.draft_pick_rates.
     """
     from the_warroom.services.draft_stats import DEFAULT_MIN_OFFERED, draft_pick_rates
 
     params = request.GET.copy()
     params.setdefault('player_count', str(DRAFT_STATS_DEFAULT_PLAYER_COUNT))
+    # Official content only unless chosen otherwise ("All Games" sends an
+    # empty official=, which is kept).
+    params.setdefault('official', 'true')
 
     games = Game.objects.filter(final=True, test_match=False)
     filterset = DraftStatsFilter(params, queryset=games, user=request.user)
@@ -397,7 +400,7 @@ def draft_statistics(request):
         # than erroring on a shareable page.
         player_count = DRAFT_STATS_DEFAULT_PLAYER_COUNT
         picker = None
-        filtered = games.filter(cached_player_count=player_count)
+        filtered = games.filter(cached_player_count=player_count, official=True)
 
     try:
         min_offered = max(0, int(request.GET.get('threshold', DEFAULT_MIN_OFFERED)))

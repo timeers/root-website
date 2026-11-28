@@ -462,16 +462,26 @@
 
   // The end under a point: a path's middle handle first, then a clearing's circle.
   function anchorAt(p) {
-    const slack = touchPress ? touchReach() : 0;
-    let best = null, bestD = handleRadius() * 1.6 + slack;
+    const m = middleAt(p);
+    return m >= 0 ? { p: m } : clearingAt(p);
+  }
+
+  // The path whose middle handle is under a point (-1: none).
+  function middleAt(p) {
+    let best = -1, bestD = handleRadius() * 1.6 + (touchPress ? touchReach() : 0);
     // A lake only ever ends on a clearing; nothing ends on a lake's middle.
     const kind = drag && drag.kind === 'path-end' ? state.paths[drag.index].kind : drawKind;
     pathCache.forEach((s, j) => {
       if (isArea(kind) || isArea(s.kind)) return;
       const d = dist(p, s.middle);
-      if (d < bestD) { best = { p: j }; bestD = d; }
+      if (d < bestD) { best = j; bestD = d; }
     });
-    if (best) return best;
+    return best;
+  }
+
+  // The clearing under a point, as an end.
+  function clearingAt(p) {
+    const slack = touchPress ? touchReach() : 0;
     const cs = circles();
     for (let i = 0; i < cs.length; i++) if (dist(p, cs[i]) <= cs[i][2]) return { c: i };
     // A touch just outside a clearing: the nearest one within reach.
@@ -1125,7 +1135,7 @@
                        'pointer-events': 'stroke', 'data-kind': 'path', 'data-index': i, style: 'cursor: pointer' }, pg);
     });
     if (!onStep) return;
-    // Each path's middle: another path can start or end there (not a lake's).
+    // Each path's middle: another path can end there (not a lake's).
     for (const s of pathCache) {
       if (isArea(s.kind) || isArea(drawKind)) continue;
       el('circle', { cx: s.middle[0], cy: s.middle[1], r: handleRadius(), fill: 'rgba(255,255,255,0.85)',
@@ -1672,23 +1682,25 @@
         render();
         return;
       }
-      // A press on a clearing or a path's middle starts a new path from it.
-      const from = anchorAt(p);
+      // A press on a clearing starts a new path from it.
+      const from = clearingAt(p);
       if (from) {
-        // A new path: the one selected before isn't any more. (A click on a
-        // path's middle, with no drag, selects that path on release.)
+        // A new path: the one selected before isn't any more.
         selected = null;
         drag = { kind: 'new-path', from, at: p, start: p };
         render();
         return;
       }
-      // A press on a path selects it (its pop-up: type and delete); dragged,
-      // it bends the path's arc (bendTo).
-      selected = h && h.kind === 'path' ? { kind: 'path', index: h.index } : null;
+      // A press on a path (its middle too) selects it (its pop-up: type and
+      // delete); dragged, it bends the path's arc (bendTo). On a middle, it's
+      // that path, not one ending there.
+      const m = middleAt(p);
+      const index = m >= 0 ? m : (h && h.kind === 'path' ? h.index : -1);
+      selected = index >= 0 ? { kind: 'path', index } : null;
       if (selected) {
-        const twin = twinOf(h.index);
-        drag = { kind: 'bend', index: h.index, start: p, moved: false, last: null,
-                 before: JSON.stringify([state.paths[h.index], twin >= 0 ? state.paths[twin] : null]), twin };
+        const twin = twinOf(index);
+        drag = { kind: 'bend', index, start: p, moved: false, last: null,
+                 before: JSON.stringify([state.paths[index], twin >= 0 ? state.paths[twin] : null]), twin };
       }
       render();
       return;
@@ -1854,9 +1866,6 @@
         if (drawKind === 'special' && drawSpecial !== SPECIAL_DEFAULT) state.paths[state.paths.length - 1].special = drawSpecial;
         chooseSide(state.paths.length - 1, 'b', drag.at);
         edited = true;
-      } else if ('p' in drag.from && dist(drag.at, drag.start) < DOT_PX) {
-        // A click on a path's middle (no drag): select that path.
-        selected = { kind: 'path', index: drag.from.p };
       }
     }
     if (drag && drag.kind === 'path-end') {
@@ -2602,7 +2611,7 @@
   }
 
   function updateUpload() {
-    document.getElementById('mb-crop-notice').classList.toggle('d-none', !config.art_cropped || !hasArt());
+    document.getElementById('mb-crop-notice').classList.toggle('d-none', !config.art_cropped || !hasArt() || step !== STEP_UPLOAD);
     if (!artStep) return;
     artStep.classList.toggle('d-none', step !== STEP_UPLOAD || !!config.readonly);
     // The art is there but the name isn't: show what's left.

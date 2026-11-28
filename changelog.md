@@ -8,6 +8,7 @@
 ### Improvements
 - Better Component submission page
 - Better link section on Post form
+- Draft statistics defaults to Official Content only
 
 ### Bug Fixes
 - Qualifiers use tier check instead of rank check because ranked players in RootELO don't always have a rank
