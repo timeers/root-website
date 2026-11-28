@@ -463,7 +463,7 @@
   // The end under a point: a path's middle handle first, then a clearing's circle.
   function anchorAt(p) {
     const m = middleAt(p);
-    return m >= 0 ? { p: m } : clearingAt(p);
+    return m >= 0 ? { p: m } : clearingEndAt(p);
   }
 
   // The path whose middle handle is under a point (-1: none).
@@ -479,8 +479,8 @@
     return best;
   }
 
-  // The clearing under a point, as an end.
-  function clearingAt(p) {
+  // The clearing under a point, as a path's end ({ c: i }), or null.
+  function clearingEndAt(p) {
     const slack = touchPress ? touchReach() : 0;
     const cs = circles();
     for (let i = 0; i < cs.length; i++) if (dist(p, cs[i]) <= cs[i][2]) return { c: i };
@@ -1683,7 +1683,7 @@
         return;
       }
       // A press on a clearing starts a new path from it.
-      const from = clearingAt(p);
+      const from = clearingEndAt(p);
       if (from) {
         // A new path: the one selected before isn't any more.
         selected = null;
