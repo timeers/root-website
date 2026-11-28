@@ -212,15 +212,15 @@ def layout(html, max_w, max_h, size_max, size_min):
             'overflow': bool(out) and not fits}
 
 
-def draw(c, laid, x, top, width, card_h, color='#000000'):
-    """Draw a layout centred across [x, x + width], its block starting at `top`
-    (points from the card's top)."""
+def draw(c, laid, x, top, width, card_h, color='#000000', align='center'):
+    """Draw a layout across [x, x + width], its block starting at `top` (points
+    from the card's top), its lines centred or (align='left') flush left."""
     from reportlab.lib.colors import HexColor
     size = laid['size']
     c.setFillColor(HexColor(color))
     for i, line in enumerate(laid['lines']):
         baseline = top + ASCENT * size + i * size * LEADING
-        left = x + (width - line['width']) / 2
+        left = x if align == 'left' else x + (width - line['width']) / 2
         for text, style, dx in line['pieces']:
             c.setFont(FACES[style], size)
             c.drawString(left + dx, card_h - baseline, text)

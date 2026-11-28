@@ -7,8 +7,9 @@
                                then canvas measures a fallback font)
    CardText.layout(html, maxW, maxH, sizeMax, sizeMin)
                                -> {size, height, width, overflow, lines: [{width, pieces: [[text, style, x]]}]}
-   CardText.draw(textNode, laid, x, top, width, color)
-                               fills an SVG <text> with one <tspan> per piece */
+   CardText.draw(textNode, laid, x, top, width, color, align)
+                               fills an SVG <text> with one <tspan> per piece,
+                               lines centred or (align 'left') flush left */
 (function () {
   'use strict';
 
@@ -143,13 +144,13 @@
 
   // Fill an SVG <text> with the layout, centred across [x, x + width], the block
   // starting at `top` (card_text.draw).
-  function draw(textNode, laid, x, top, width, color) {
+  function draw(textNode, laid, x, top, width, color, align = 'center') {
     textNode.textContent = '';
     textNode.setAttribute('fill', color || '#000000');
     textNode.setAttribute('font-size', laid.size);
     laid.lines.forEach((line, i) => {
       const baseline = top + ASCENT * laid.size + i * laid.size * LEADING;
-      const left = x + (width - line.width) / 2;
+      const left = align === 'left' ? x : x + (width - line.width) / 2;
       for (const [text, style, dx] of line.pieces) {
         const span = document.createElementNS(SVGNS, 'tspan');
         span.setAttribute('x', left + dx);

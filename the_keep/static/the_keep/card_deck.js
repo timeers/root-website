@@ -48,8 +48,8 @@
     const text = (key, str, style, sz, x, baseline, anchor = 'start', fill = cfg.ink) => {
       items.push({ t: 'text', k: key, text: str, style, size: sz, x: lineX(str, style, sz, x, anchor), y: baseline, fill });
     };
-    const para = (key, laid, x, top, w, clip) => {
-      const item = { t: 'para', k: key, laid, x, top, w, fill: cfg.ink };
+    const para = (key, laid, x, top, w, clip, align = 'center') => {
+      const item = { t: 'para', k: key, laid, x, top, w, fill: cfg.ink, align };
       if (laid.overflow) item.clip = clip;
       items.push(item);
     };
@@ -135,16 +135,28 @@
       if (laid && laid.lines.length) {
         para('text', laid, ix, y, iw, clip);
       } else if (body[0] === 'rewards' && bodyH) {
-        const rgap = L.rewards.gap * W;
+        const R = L.rewards;
+        const rgap = R.gap * W;
+        // Rewards are separated by a comma, as on the printed cards.
+        const commaSize = R.comma_size * icon, commaGap = R.comma_gap * icon;
+        const sepW = 2 * commaGap + T().unitWidth(',', 'b') * commaSize;
         const instrW = instr && instr.lines.length ? instr.width : 0;
-        const rowW = rewards.length * icon + Math.max(rewards.length - 1, 0) * rgap
+        const rowW = rewards.length * icon + Math.max(rewards.length - 1, 0) * sepW
           + (instrW && rewards.length ? rgap + instrW : instrW);
         let x = x0 + bw / 2 - rowW / 2;
         rewards.forEach(([kind, src], i) => {
           reward(`reward-${i + 1}`, kind, src, x, y, icon);
-          x += icon + rgap;
+          x += icon;
+          if (i < rewards.length - 1) {
+            text(`reward-comma-${i + 1}`, ',', 'b', commaSize, x + commaGap, y + R.comma_baseline * icon);
+            x += sepW;
+          }
         });
-        if (instrW) para('instruction', instr, x, y + (icon - instr.height) / 2, instrW, clip);
+        if (instrW) {
+          if (rewards.length) x += rgap;
+          // "Then discard." reads as a block of its own: its lines align left.
+          para('instruction', instr, x, y + (icon - instr.height) / 2, instrW, clip, 'left');
+        }
       }
     };
     // card_deck._costs: the top board for the count, the suit's side board with
@@ -272,7 +284,7 @@
           if (n.textContent !== item.text) n.textContent = item.text;
         } else if (item.t === 'para') {
           n = this.node(item, 'text');
-          T().draw(n, item.laid, item.x, item.top, item.w, item.fill);
+          T().draw(n, item.laid, item.x, item.top, item.w, item.fill, item.align);
           // Too long for its box even at the smallest size: trimmed to the box.
           Renderer.set(n, { 'clip-path': item.clip ? `url(#${this.clipFor(item)})` : null });
         }

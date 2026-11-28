@@ -80,7 +80,10 @@ LAYOUT = {
     'dominance_text': {'x': 0.18, 'y': 0.62, 'w': 0.64, 'h': 0.185},
     'title': {'size': 15, 'min': 8, 'gap': 0.008},
     'text': {'size': 9.5, 'min': 6},
-    'rewards': {'icon': 0.085, 'gap': 0.02, 'instruction_w': 0.22, 'instruction_size': 9},
+    # Rewards row: icons, a comma between rewards (its size and its gap each side
+    # as fractions of the icon), then the instruction.
+    'rewards': {'icon': 0.085, 'gap': 0.02, 'instruction_w': 0.22, 'instruction_size': 9,
+                'comma_size': 0.75, 'comma_gap': 0.06, 'comma_baseline': 0.92},
 }
 COLORS = {
     'plank': '#9a6a3f', 'plank_edge': '#5c3b1e',
@@ -381,8 +384,8 @@ def _title_size(title, max_w):
     return t['size'] if unit <= 0 else max(t['min'], min(t['size'], max_w / unit))
 
 
-def _para(items, key, laid, x, top, w, clip):
-    item = {'t': 'para', 'k': key, 'laid': laid, 'x': x, 'top': top, 'w': w, 'fill': INK}
+def _para(items, key, laid, x, top, w, clip, align='center'):
+    item = {'t': 'para', 'k': key, 'laid': laid, 'x': x, 'top': top, 'w': w, 'fill': INK, 'align': align}
     if laid['overflow']:
         item['clip'] = list(clip)   # too long even at the smallest size: trimmed to the box
     items.append(item)
@@ -429,15 +432,28 @@ def _fixed_box(items, W, H, spec, style, title, body):
     if laid and laid['lines']:
         _para(items, 'text', laid, ix, y, iw, (x0, y0, bw, bh))
     elif body[0] == 'rewards' and body_h:
-        rgap = L['rewards']['gap'] * W
+        R = L['rewards']
+        rgap = R['gap'] * W
+        # Rewards are separated by a comma, as on the printed cards.
+        comma_size = R['comma_size'] * icon
+        comma_gap = R['comma_gap'] * icon
+        comma_w = card_text.unit_width(',', 'b') * comma_size
+        sep_w = 2 * comma_gap + comma_w
         instr_w = instr['width'] if instr and instr['lines'] else 0
-        row_w = len(rewards) * icon + max(len(rewards) - 1, 0) * rgap + (rgap + instr_w if instr_w and rewards else instr_w)
+        row_w = (len(rewards) * icon + max(len(rewards) - 1, 0) * sep_w
+                 + (rgap + instr_w if instr_w and rewards else instr_w))
         x = x0 + bw / 2 - row_w / 2
         for i, (kind, src) in enumerate(rewards):
             _reward(items, f'reward-{i + 1}', kind, src, x, y, icon)
-            x += icon + rgap
+            x += icon
+            if i < len(rewards) - 1:
+                _text(items, f'reward-comma-{i + 1}', ',', 'b', comma_size, x + comma_gap, y + R['comma_baseline'] * icon)
+                x += sep_w
         if instr_w:
-            _para(items, 'instruction', instr, x, y + (icon - instr['height']) / 2, instr_w, (x0, y0, bw, bh))
+            x += rgap if rewards else 0
+            # "Then discard." reads as a block of its own: its lines align left.
+            _para(items, 'instruction', instr, x, y + (icon - instr['height']) / 2, instr_w, (x0, y0, bw, bh),
+                  align='left')
 
 
 def _costs(items, deck, W, H):
@@ -573,6 +589,7 @@ def render(c, design, images, W, H, dpi):
                 path = c.beginPath()
                 path.rect(clip[0], H - clip[1] - clip[3], clip[2], clip[3])
                 c.clipPath(path, stroke=0, fill=0)
-            card_text.draw(c, item['laid'], item['x'], item['top'], item['w'], H, item['fill'])
+            card_text.draw(c, item['laid'], item['x'], item['top'], item['w'], H, item['fill'],
+                           item.get('align', 'center'))
             if clip:
                 c.restoreState()
