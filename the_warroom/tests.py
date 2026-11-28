@@ -8458,6 +8458,68 @@ class EloLastCalculatedTests(TestCase):
         system.refresh_from_db()
         self.assertIsNotNone(system.last_calculated_at)
 
+    # ── the feed's updated_at ────────────────────────────────────────────────
+
+    def _refresh_with(self, feed=None, *, json_error=False, **system_kw):
+        """Refresh a fresh ROOTELO system from a mocked feed; returns
+        (system, summary)."""
+        from the_warroom.tasks import _refresh_one_rootelo_system
+        system = self.EloSystem.objects.create(
+            name=f"Feed {self.EloSystem.objects.count()}",
+            api_url="https://example.com/feed.json", **system_kw)
+        with mock.patch('the_warroom.tasks.requests.get') as get:
+            if json_error:
+                get.return_value.json.side_effect = ValueError("not json")
+            else:
+                get.return_value.json.return_value = feed
+            summary = _refresh_one_rootelo_system(system)
+        system.refresh_from_db()
+        return system, summary
+
+    def test_rootelo_refresh_stamps_the_feeds_updated_at(self):
+        expected = datetime(2026, 11, 28, 0, 27, tzinfo=dt_timezone.utc)
+        system, summary = self._refresh_with({'updated_at': '2026-11-28 00:27 UTC', 'players': {}})
+        self.assertEqual(system.last_calculated_at, expected)
+        self.assertEqual(summary['updated_at'], expected)
+
+    def test_rootelo_refresh_accepts_an_iso_updated_at(self):
+        system, _ = self._refresh_with({'updated_at': '2026-11-28T00:27:00+00:00', 'players': {}})
+        self.assertEqual(system.last_calculated_at, datetime(2026, 11, 28, 0, 27, tzinfo=dt_timezone.utc))
+
+    def test_rootelo_refresh_falls_back_to_now_on_a_bad_updated_at(self):
+        for value in ('garbage', '5', '', 12345):
+            with self.subTest(value=value):
+                before = timezone.now()
+                system, summary = self._refresh_with({'updated_at': value, 'players': {}})
+                self.assertIsNone(summary['updated_at'])
+                self.assertGreaterEqual(system.last_calculated_at, before)
+                self.assertLessEqual(system.last_calculated_at, timezone.now())
+
+    def test_rootelo_refresh_clamps_a_future_updated_at_to_now(self):
+        ahead = (timezone.now() + timedelta(days=1)).strftime('%Y-%m-%d %H:%M UTC')
+        system, _ = self._refresh_with({'updated_at': ahead, 'players': {}})
+        self.assertLessEqual(system.last_calculated_at, timezone.now())
+
+    def test_rootelo_refresh_writes_nothing_for_a_bad_feed(self):
+        from the_warroom.models import EloParticipant
+        for kw in ({'feed': []}, {'feed': {'players': []}}, {'json_error': True}):
+            with self.subTest(**{k: repr(v) for k, v in kw.items()}):
+                system, summary = self._refresh_with(**kw)
+                self.assertTrue(summary['error'])
+                self.assertIsNone(system.last_calculated_at)
+                self.assertFalse(EloParticipant.objects.filter(elo_system=system).exists())
+
+    def test_rootelo_refresh_still_upserts_players_with_updated_at(self):
+        from the_warroom.models import EloParticipant
+        player = Profile.objects.create(discord="feedfox")
+        system, summary = self._refresh_with(
+            {'updated_at': '2026-11-28 00:27 UTC',
+             'players': {player.slug: {'elo': 1400, 'rank': 1, 'tier': 'fox', 'games': 57, 'wins': 29.0}}},
+            url_key_source=self.EloSystem.UrlKeySource.SLUG)
+        self.assertEqual(summary['created'], 1)
+        ep = EloParticipant.objects.get(elo_system=system, player=player)
+        self.assertEqual((ep.rating, ep.rank, ep.tier), (1400, 1, 'fox'))
+
 
 class RdlImportTests(TestCase):
     """Root Digital League API import: the API reports a match's tournament

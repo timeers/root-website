@@ -345,8 +345,9 @@ class EloSystem(models.Model):
     # mark-dirty signals to min(existing value, earliest affected game's date_posted).
     recompute_from = models.DateTimeField(null=True, blank=True, db_index=True)
     # When this system's ratings last finished calculating: a successful LOCAL
-    # replay or a successful ROOTELO feed refresh (dry runs and failed fetches
-    # don't count). Null until the first one.
+    # replay, or for ROOTELO the feed's updated_at (when RootELO recalculated),
+    # falling back to the fetch time when the feed doesn't give a usable one
+    # (dry runs and failed fetches don't count). Null until the first one.
     last_calculated_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # Field groups — a change to any field in EITHER group requires a full-history replay.

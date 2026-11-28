@@ -5,7 +5,7 @@ import time
 
 from celery import shared_task
 from dateutil import parser
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.conf import settings
 from django.db import transaction
@@ -808,6 +808,25 @@ def _parse_rank(value):
         return None
 
 
+def _parse_feed_updated_at(value):
+    """Feed updated_at ('2026-11-28 00:27 UTC', or ISO 8601) -> aware UTC
+    datetime, or None when absent or unreadable. Strict on purpose: dateutil
+    would read a stray '5' as the 5th of this month."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        parsed = datetime.strptime(value, '%Y-%m-%d %H:%M UTC')
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=dt_timezone.utc)
+    return parsed.astimezone(dt_timezone.utc)
+
+
 def _refresh_one_rootelo_system(system, dry_run=False):
     """Fetch one ROOTELO system's feed and upsert its EloParticipants. Returns a
     per-system summary dict. On fetch/parse error, returns without writing so a
@@ -821,7 +840,22 @@ def _refresh_one_rootelo_system(system, dry_run=False):
                        exc_info=True)
         return {'system': system.name, 'matched': 0, 'error': True}
 
-    players = data.get('players', {}) or {}
+    # A missing or null players is an empty feed; any other non-object is bad.
+    players = data.get('players') if isinstance(data, dict) else []
+    if players is None:
+        players = {}
+    if not isinstance(players, dict):
+        logger.warning("refresh_rootelo: unexpected feed shape for %s (%s)", system, system.api_url)
+        return {'system': system.name, 'matched': 0, 'error': True}
+
+    # When RootELO last recalculated (not when we fetched). Missing or
+    # unreadable: the fetch time; ahead of now: now.
+    now = timezone.now()
+    updated_at = _parse_feed_updated_at(data.get('updated_at'))
+    if updated_at is None and data.get('updated_at') is not None:
+        logger.warning("refresh_rootelo: unreadable updated_at %r for %s",
+                       data.get('updated_at'), system)
+    stamp = min(updated_at, now) if updated_at else now
 
     # How feed keys map to profiles is configured per system by url_key_source
     # (the same setting drives trends_url). Build a {lowercased value -> Profile}
@@ -876,10 +910,11 @@ def _refresh_one_rootelo_system(system, dry_run=False):
                      'icon_url', 'win_rate', 'feed_key'],
                     batch_size=500,
                 )
-            # Stamped even when nothing changed: the feed was fetched and applied.
-            EloSystem.objects.filter(pk=system.pk).update(last_calculated_at=timezone.now())
+            # Stamped even when nothing changed: the feed was fetched and applied,
+            # with the feed's own time when it gives one.
+            EloSystem.objects.filter(pk=system.pk).update(last_calculated_at=stamp)
     return {'system': system.name, 'matched': matched,
-            'created': len(to_create), 'updated': len(to_update)}
+            'created': len(to_create), 'updated': len(to_update), 'updated_at': updated_at}
 
 
 def refresh_rootelo_ranks_impl(dry_run=False):

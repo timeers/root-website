@@ -16,6 +16,7 @@
 - Tournaments no longer auto close when the last scheduled match is played
 - RDL import uses the new tournament id instead of getting the name from the API on first pass
 - Emoji only displaynames now reliably fall back to username
+- Qualifier pages now use RootElo's "updated_at" instead of the last pull from the API
 
 ## [1.13.20] - 2026-11-23 Qualifiers
 
