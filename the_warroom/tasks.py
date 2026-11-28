@@ -19,6 +19,7 @@ from the_gatehouse.tasks import send_rich_discord_message_task, send_discord_mes
 from .models import Game, Tournament, Stage, Round, CompetitionStatus, EloSystem, EloRating, EloParticipant
 from .services.root_league_api import (
     create_game_from_api, create_efforts_from_api, update_game_from_api, UnresolvedLeagueTournament,
+    LEAGUE_ROUND_NAME_RE, _league_rounds, _league_tournament, _match_date_closed, resolve_league_round,
 )
 from .services.winrate_service import calculate_and_cache_winrate
 from .services.draft_service import refresh_game_draft_options
@@ -547,139 +548,121 @@ def update_league_games(limit=50, days_back=2, days_cutoff=1, date_from=None, da
     return summary
 
 @shared_task(bind=True, autoretry_for=(requests.RequestException,), retry_backoff=True, max_retries=3)
-def check_all_league_rounds(delete=False, list_games=True):
-    tournament, _ = Tournament.objects.get_or_create(name='Root Digital League')
-    results = {}
-    total_missing_count = 0
-    for round_obj in Round.objects.filter(
-        Q(tournament=tournament, stage__isnull=True) | Q(stage__tournament=tournament)
-    ):
-        site_count, api_count, missing_count = compare_league_game_count(round_obj)
+def check_all_league_rounds(self, delete=False, list_games=True):
+    """Find games the site has in an RDL round that the API doesn't list for it,
+    and act on each only once RDL says why: a game the API 404s was deleted from
+    RDL (deleted here too, unless that's over half the round), and one RDL still
+    has under another tournament is moved to that round. Anything unclear is left
+    alone and reported.
 
-        if missing_count is None:
-            print(f"Skipping '{round_obj.name}': API unreachable")
+    Without `delete` it's a dry run: nothing is written, the report says what
+    would happen. With `list_games=False` only the game counts are compared.
+    """
+    tournament = _league_tournament()
+    results = {}
+    for round_obj in _league_rounds(tournament):
+        if _round_api_params(round_obj) is None:
+            print(f"Skipping '{round_obj.name}': no RDL tournament id or round-style name")
             continue
 
-        if missing_count > 0:
-            results[round_obj.name] = {
-                'site_count': site_count,
-                'api_count': api_count,
-                'missing_count': missing_count,
-                }
-            total_missing_count += missing_count
-            print(f"Round '{round_obj.name}' is out of sync! Missing {missing_count} games.")
+        if not list_games:
+            site_count, api_count, missing_count = compare_league_game_count(round_obj)
+            if missing_count is None:
+                print(f"Skipping '{round_obj.name}': API unreachable")
+            elif missing_count > 0:
+                results[round_obj.name] = {'site_count': site_count, 'api_count': api_count,
+                                           'missing_count': missing_count}
+            continue
 
-            # Only list games if explicitly requested
-            if list_games:
-                # deleted_ids = find_deleted_games(round_obj)
-                api_result = find_deleted_games(round_obj)
+        # Ids, not counts: a deleted game and a new one not imported yet would
+        # leave the counts equal
+        found = find_deleted_games(round_obj)
+        if found.get('error'):
+            print(f"Round '{round_obj.name}': {found['error']}")
+            results[round_obj.name] = {'error': found['error']}
+            continue
+        if not found['deleted_ids']:
+            continue
 
-                if api_result.get("error"):
-                    print("API issue:", api_result["error"])
-                    deleted_ids = None
-                else:
-                    deleted_ids = api_result["deleted_ids"]
+        groups = _classify_missing_games(round_obj, found['deleted_ids'], found['known_id'])
+        if delete:
+            outcome = _apply_missing_games(round_obj, groups, found['site_count'])
+        else:
+            outcome = _dry_run_outcome(groups)
+        if any(outcome.values()):
+            results[round_obj.name] = {'site_count': found['site_count'],
+                                       'api_count': found['api_count'], **outcome}
 
-                print(f'Count from API: {api_result['api_count']}')
-                
-                if deleted_ids:
-                    results[round_obj.name]["deleted_game_ids"] = list(deleted_ids)
-
-
-                    # Only delete if explicitly requested
-                    if delete == True:
-                        # Safety: refuse to delete more than half a round's games
-                        if len(deleted_ids) > site_count * 0.5:
-                            print(f"SAFETY: Refusing to delete {len(deleted_ids)}/{site_count} games from '{round_obj.name}' (>50%)")
-                            send_discord_message_task.delay(
-                                f"SAFETY: Refusing to delete {len(deleted_ids)}/{site_count} games from '{round_obj.name}' (>50%)",
-                                'report'
-                            )
-                        else:
-                            count, _ = Game.objects.filter(league_id__in=deleted_ids, round=round_obj).delete()
-                            print(f"Deleted {count} games from '{round_obj.name}'")
     if not results:
         print("All Root Digital League rounds are up to date.")
-    else:
-        fields = []
-        for key, value in results.items():
-            if value.get('deleted_game_ids'):
-                fields.append({
-                    'name': key,
-                    'value': format_bulleted_list(value['deleted_game_ids'])
-                })
-            elif value['missing_count']:
-                fields.append({
-                    'name': key,
-                    'value': f"{value['missing_count']} games missing"
-                })
+        return results
 
-        send_rich_discord_message_task.delay(
-            f'{total_missing_count} games missing from RDL',
-            author_name='RDB Admin',
-            category='rdl-delete',
-            title='Deleted Games',
-            fields=fields
-        )
-
+    fields, game_count = _sync_report_fields(results)
+    send_rich_discord_message_task.delay(
+        f'{game_count} RDL games out of sync' if game_count else 'RDL rounds could not be checked',
+        author_name='RDB Admin',
+        category='rdl-delete',
+        title='RDL Game Sync' if delete else 'RDL Game Sync (dry run)',
+        fields=fields
+    )
     return results
 
+
+def _round_api_params(league_round):
+    """The API filter for a round's games: its RDL tournament id (exact) when the
+    round has one, else its name for older rounds (the API matches names as a
+    case-insensitive substring). None for a name that isn't a round name, like a
+    bare id ('26'): there's no reliable way to ask the API for its games."""
+    if league_round.league_tournament_id:
+        return {'tournament': league_round.league_tournament_id}
+    if LEAGUE_ROUND_NAME_RE.match(league_round.name or ''):
+        return {'tournament__name': league_round.name}
+    return None
 
 
 def find_deleted_games(league_round, limit=200):
     """
-    Compare local games in a round with API data and return a list of missing (deleted) game IDs.
+    Compare local games in a round with API data.
 
     Args:
         league_round: The Round object to check
         limit: Number of games per page to fetch from the API
     Returns:
-        set of league_ids that exist locally but not in the API
+        dict: the league_ids the site has in this round but the API doesn't list
+        for it ('deleted_ids' -- candidates only, see _classify_missing_games),
+        the counts, and one id the API did list ('known_id'). Or {'error': ...}
+        when the API can't be read for this round.
     """
-    tournament_name = league_round.name
+    params = _round_api_params(league_round)
+    if params is None:
+        return {"error": "no RDL tournament id or round-style name"}
+    params = {**params, 'limit': limit}
 
-    params = {
-        'limit': limit,
-        'tournament__name': tournament_name
-    }
     api_game_ids = set()
     url = BASE_URL
-
-    # Fetch all pages from the API
-    while url:
-        try:
+    try:
+        while url:
             response = requests.get(url, params=params, headers=API_HEADERS, timeout=30)
             response.raise_for_status()
             data = response.json()
-        except requests.RequestException as e:
-            print(f'Error fetching data for "{tournament_name}": {e}')
-            raise
-
-        results = data.get("results", [])
-        api_game_ids.update(str(g["id"]) for g in results if "id" in g)
-
-        # Move to the next page
-        url = data.get("next")
-        params = None  # only send params once
-
-    # Get all local game IDs for this round
-    site_game_ids = set(
-        Game.objects.filter(round=league_round)
-        .values_list("league_id", flat=True)
-        .iterator()
-    )
+            api_game_ids.update(str(g["id"]) for g in data.get("results", []) if "id" in g)
+            # The API's next link carries the filters
+            url = data.get("next")
+            params = None
+            if url:
+                time.sleep(0.5)
+    except (requests.RequestException, ValueError, AttributeError) as e:
+        return {"error": f"API error: {e}"}
 
     # If API returned nothing at all, treat that as an error case
     if not api_game_ids:
-        return {
-            "error": f"API returned zero IDs for {tournament_name}",
-            "api_count": 0,
-            "site_count": len(site_game_ids),
-            "deleted_count": None,
-            "deleted_ids": None,
-        }
+        return {"error": f"API returned zero IDs for {league_round.name}"}
 
-    # Find missing games
+    site_game_ids = set(
+        Game.objects.filter(round=league_round)
+        .exclude(league_id__isnull=True).exclude(league_id='')
+        .values_list("league_id", flat=True)
+    )
     deleted_ids = site_game_ids - api_game_ids
 
     return {
@@ -687,7 +670,160 @@ def find_deleted_games(league_round, limit=200):
         "site_count": len(site_game_ids),
         "deleted_count": len(deleted_ids),
         "deleted_ids": deleted_ids,
+        "known_id": next(iter(api_game_ids)),
     }
+
+
+def _fetch_match(league_id):
+    """(status code, match data) for one API match. Data only on a 200; (None,
+    None) when the request or its JSON fails."""
+    try:
+        response = requests.get(f'{BASE_URL}{league_id}/', headers=API_HEADERS, timeout=30)
+    except requests.RequestException:
+        return None, None
+    if response.status_code != 200:
+        return response.status_code, None
+    try:
+        return 200, response.json()
+    except ValueError:
+        return None, None
+
+
+def _classify_missing_games(league_round, candidate_ids, known_id):
+    """Sort the games missing from a round's API list by what RDL says about
+    each, without writing anything:
+
+        deleted     the API 404s it
+        kept        it's still in this round (the list was wrong)
+        moved       (league_id, round): it's under another round the site knows
+        recheck     (league_id, match): under a tournament id the site hasn't
+                    mapped to a round yet -- resolved only when acting
+        unverified  any other answer, or no answer
+
+    A known-good id is looked up first: if even that isn't a 200 the lookups
+    can't be trusted (a 404 for everything would read as all deleted).
+    """
+    groups = {'deleted': [], 'kept': [], 'moved': [], 'recheck': [], 'unverified': []}
+    candidates = sorted(candidate_ids)
+    if _fetch_match(known_id)[0] != 200:
+        print(f"Round '{league_round.name}': match lookups failed for a listed game; nothing checked")
+        groups['unverified'] = candidates
+        return groups
+
+    rounds = _league_rounds(_league_tournament())
+    for league_id in candidates:
+        time.sleep(0.25)
+        status, match = _fetch_match(league_id)
+        if status == 404:
+            groups['deleted'].append(league_id)
+            continue
+        value = str(match.get('tournament') or '') if isinstance(match, dict) else ''
+        if status != 200 or not value:
+            groups['unverified'].append(league_id)
+            continue
+
+        # The API reports a numeric tournament id, or a legacy round name
+        if value.isdigit():
+            target = rounds.filter(league_tournament_id=value).first()
+        else:
+            target = rounds.filter(name=value).first()
+        if target and target.pk == league_round.pk:
+            groups['kept'].append(league_id)
+        elif target:
+            groups['moved'].append((league_id, target))
+        else:
+            groups['recheck'].append((league_id, match))
+    return groups
+
+
+def _apply_missing_games(league_round, groups, site_count):
+    """Act on classified games (delete=True only): move the moved, resolve and
+    move the rechecked, delete the deleted unless that's over half the round."""
+    outcome = {'deleted': [], 'refused': [], 'moved': {}, 'unverified': list(groups['unverified'])}
+
+    moves = list(groups['moved'])
+    for league_id, match in groups['recheck']:
+        try:
+            # The import's rule: may map the id to a round, or create the round
+            target = resolve_league_round(match['tournament'], _match_date_closed(match), _league_tournament())
+        except Exception as e:
+            print(f"Game {league_id}: couldn't resolve RDL tournament {match.get('tournament')}: {e}")
+            outcome['unverified'].append(league_id)
+            continue
+        if target is None:
+            outcome['unverified'].append(league_id)
+        elif target.pk != league_round.pk:
+            moves.append((league_id, target))
+
+    for league_id, target in moves:
+        try:
+            game = Game.objects.get(league_id=league_id, round=league_round)
+            game.round = target
+            game.save()
+        except Exception as e:
+            print(f"Game {league_id}: couldn't move to '{target.name}': {e}")
+            outcome['unverified'].append(league_id)
+            continue
+        outcome['moved'].setdefault(target.name, []).append(league_id)
+        print(f"Moved game {league_id} from '{league_round.name}' to '{target.name}'")
+
+    deleted = groups['deleted']
+    if deleted:
+        if len(deleted) > site_count * 0.5:
+            message = (f"SAFETY: Refusing to delete {len(deleted)}/{site_count} games "
+                       f"from '{league_round.name}' (>50%)")
+            print(message)
+            send_discord_message_task.delay(message, 'report')
+            outcome['refused'] = deleted
+        else:
+            count, _ = Game.objects.filter(league_id__in=deleted, round=league_round).delete()
+            print(f"Deleted {count} games from '{league_round.name}'")
+            outcome['deleted'] = deleted
+    return outcome
+
+
+def _dry_run_outcome(groups):
+    """What _apply_missing_games would do, without doing it."""
+    would_move, would_recheck = {}, {}
+    for league_id, target in groups['moved']:
+        would_move.setdefault(target.name, []).append(league_id)
+    for league_id, match in groups['recheck']:
+        would_recheck.setdefault(str(match.get('tournament')), []).append(league_id)
+    return {'would_delete': list(groups['deleted']), 'would_move': would_move,
+            'would_recheck': would_recheck, 'unverified': list(groups['unverified'])}
+
+
+_SYNC_LIST_LABELS = (
+    ('deleted', 'Deleted'), ('would_delete', 'Would delete'), ('refused', 'Refused (>50%)'),
+    ('unverified', 'Not checked (API error)'),
+)
+_SYNC_GROUP_LABELS = (
+    ('moved', 'Moved to {}'), ('would_move', 'Would move to {}'),
+    ('would_recheck', 'Would re-check (tournament id {})'),
+)
+
+
+def _sync_report_fields(results):
+    """Discord fields for check_all_league_rounds' results, and how many games
+    they cover."""
+    fields, game_count = [], 0
+    for name, result in results.items():
+        if result.get('error'):
+            fields.append({'name': name, 'value': result['error']})
+            continue
+        if result.get('missing_count'):
+            fields.append({'name': name, 'value': f"{result['missing_count']} games missing"})
+            game_count += result['missing_count']
+            continue
+        for key, label in _SYNC_LIST_LABELS:
+            if result.get(key):
+                fields.append({'name': f'{name}: {label}', 'value': format_bulleted_list(result[key])})
+                game_count += len(result[key])
+        for key, label in _SYNC_GROUP_LABELS:
+            for group, ids in (result.get(key) or {}).items():
+                fields.append({'name': f'{name}: {label.format(group)}', 'value': format_bulleted_list(ids)})
+                game_count += len(ids)
+    return fields, game_count
 
 
 def compare_league_game_count(league_round):
@@ -698,41 +834,32 @@ def compare_league_game_count(league_round):
         league_round: A round object from Root Digital League
 
     """
-
-    tournament_name = league_round.name
-
     site_count = Game.objects.filter(round=league_round).count()
 
-    api_count = count_games_from_api(tournament_name=tournament_name)
+    api_count = count_games_from_api(league_round)
 
     if api_count is None:
         return site_count, None, None
 
     missing_count = site_count - api_count
 
-
     return site_count, api_count, missing_count
 
-def count_games_from_api(tournament_name):
+def count_games_from_api(league_round):
     """
-    Count games in tournament from the Root League API.
-    
-    Args:
-        tournament_name: String included in the tournament's name
+    Count a round's games on the Root League API (see _round_api_params).
+    None when the API can't say.
     """
+    params = _round_api_params(league_round)
+    if params is None:
+        return None
 
-    # Fetch data from API
-    params = {
-        'tournament__name': tournament_name,
-        'limit': 1,
-        }
-    
     try:
-        response = requests.get(BASE_URL, params=params, headers=API_HEADERS, timeout=30)
+        response = requests.get(BASE_URL, params={**params, 'limit': 1}, headers=API_HEADERS, timeout=30)
         response.raise_for_status()
         data = response.json()
         return data.get('count', 0)
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         print(f"Error fetching API data: {e}")
         return None
 
