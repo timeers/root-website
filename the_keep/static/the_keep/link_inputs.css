@@ -1,0 +1,57 @@
+/* The link inputs with an icon (the Forge's submit pages and the Keep's post
+   form): see link_inputs.js. */
+.forge-link-row { margin-bottom: 1rem; }
+.forge-link-row:last-child { margin-bottom: 0; }
+.forge-link-input-group {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--bs-border-color, #ced4da);
+  border-radius: 0.5rem;
+  background-color: var(--bs-body-bg, #fff);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.forge-link-input-group:focus-within {
+  border-color: #86b7fe;
+  box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.18);
+}
+/* Applied by setFieldError() and rendered server-side on a bound error, so an
+   invalid link is visible as a control and not only as a message. The focus
+   ring is overridden too -- otherwise clicking the bad field turns it blue
+   and hides the very thing being flagged. */
+.forge-link-input-group.forge-field-invalid,
+.forge-link-input-group.forge-field-invalid:focus-within {
+  border-color: var(--bs-danger, #dc3545);
+  box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.2);
+}
+.forge-link-input-group.forge-field-invalid .forge-link-icon {
+  border-right-color: var(--bs-danger, #dc3545);
+}
+.forge-link-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.75rem;
+  background-color: rgba(0,0,0,0.03);
+  border-right: 1px solid var(--bs-border-color, #ced4da);
+  flex-shrink: 0;
+}
+.forge-link-icon img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+}
+.forge-link-input-group input[type="text"],
+.forge-link-input-group input[type="url"] {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  background: transparent !important;
+  padding: 0.5rem 0.75rem;
+  outline: none;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  font-size: 0.95rem;
+}
+.forge-link-input-group input:focus { outline: none; box-shadow: none; }

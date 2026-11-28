@@ -1116,6 +1116,15 @@ class EnsureProfileFromDiscordTests(TestCase):
     def test_a_missing_discord_id_returns_none(self):
         self.assertIsNone(ensure_profile_from_discord(None, "anything", None))
 
+    # ── display name ──
+    def test_an_emoji_only_display_name_falls_back_to_the_handle(self):
+        got = ensure_profile_from_discord(self.LINKED_ID, "foxhandle", "🦊")
+        self.assertEqual(got.display_name, "foxhandle")
+
+    def test_emoji_are_stripped_from_the_display_name(self):
+        got = ensure_profile_from_discord(self.LINKED_ID, "foxhandle", "Fox 🦊")
+        self.assertEqual(got.display_name, "Fox")
+
     # ── the race fallback ──
     def test_the_integrity_error_fallback_recovers_by_id(self):
         existing = Profile.objects.create(discord="raced", discord_id=self.LINKED_ID)

@@ -2,7 +2,7 @@ from django.urls import path
 
 from the_gatehouse.views import tester_onboard_required
 
-from . import map_views, views
+from . import card_views, map_views, views
 
 urlpatterns = [
     # Forge Home (public landing page)
@@ -185,4 +185,11 @@ urlpatterns = [
     path('hx/forge/card/<int:pk>/edit/', views.forge_card_edit, name='forge-card-edit'),
     path('hx/forge/card/<int:pk>/delete/', views.forge_card_delete, name='forge-card-delete'),
     path('hx/forge/deck/<int:group_pk>/cards/reorder/', views.forge_card_reorder, name='forge-card-reorder'),
+
+    # Card Builder (tester beta)
+    path('forge/card/<int:pk>/build/', card_views.card_builder, name='forge-card-builder'),
+    path('forge/card/<int:pk>/build/image/', card_views.card_builder_image, name='forge-card-builder-image'),
+    path('forge/card/<int:pk>/build/image/remove/', card_views.card_builder_image_remove,
+         name='forge-card-builder-image-remove'),
+    path('forge/deck/<int:group_pk>/build-card/', card_views.card_builder_new, name='forge-card-builder-new'),
 ]

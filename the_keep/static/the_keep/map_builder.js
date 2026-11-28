@@ -106,6 +106,7 @@
     .filter(key => state.paths.some(p => p.kind === 'special' && specialKey(p) === key));
 
   let step = config.readonly ? STEP_REVIEW : 0;
+  let stepBar = null;          // the progress bar (step_progress.js), built below
   let selected = null;        // {kind: 'clearing'|'forest'|'building', index}
   let drag = null;
   let pendingMarker = null;   // clearing index waiting for a marker click
@@ -461,16 +462,26 @@
 
   // The end under a point: a path's middle handle first, then a clearing's circle.
   function anchorAt(p) {
-    const slack = touchPress ? touchReach() : 0;
-    let best = null, bestD = handleRadius() * 1.6 + slack;
+    const m = middleAt(p);
+    return m >= 0 ? { p: m } : clearingAt(p);
+  }
+
+  // The path whose middle handle is under a point (-1: none).
+  function middleAt(p) {
+    let best = -1, bestD = handleRadius() * 1.6 + (touchPress ? touchReach() : 0);
     // A lake only ever ends on a clearing; nothing ends on a lake's middle.
     const kind = drag && drag.kind === 'path-end' ? state.paths[drag.index].kind : drawKind;
     pathCache.forEach((s, j) => {
       if (isArea(kind) || isArea(s.kind)) return;
       const d = dist(p, s.middle);
-      if (d < bestD) { best = { p: j }; bestD = d; }
+      if (d < bestD) { best = j; bestD = d; }
     });
-    if (best) return best;
+    return best;
+  }
+
+  // The clearing under a point, as an end.
+  function clearingAt(p) {
+    const slack = touchPress ? touchReach() : 0;
     const cs = circles();
     for (let i = 0; i < cs.length; i++) if (dist(p, cs[i]) <= cs[i][2]) return { c: i };
     // A touch just outside a clearing: the nearest one within reach.
@@ -1124,7 +1135,7 @@
                        'pointer-events': 'stroke', 'data-kind': 'path', 'data-index': i, style: 'cursor: pointer' }, pg);
     });
     if (!onStep) return;
-    // Each path's middle: another path can start or end there (not a lake's).
+    // Each path's middle: another path can end there (not a lake's).
     for (const s of pathCache) {
       if (isArea(s.kind) || isArea(drawKind)) continue;
       el('circle', { cx: s.middle[0], cy: s.middle[1], r: handleRadius(), fill: 'rgba(255,255,255,0.85)',
@@ -1351,8 +1362,7 @@
       btn.disabled = n > STEP_UPLOAD && artStepLocked();
       if (n === step) btn.setAttribute('aria-current', 'step'); else btn.removeAttribute('aria-current');
     });
-    fitStepNames();
-    placeProgressThumb();
+    if (stepBar) { stepBar.fit(); stepBar.place(); }
     document.getElementById('mb-heading').textContent = STEPS[step].heading;
 
     updatePopover();
@@ -1672,23 +1682,25 @@
         render();
         return;
       }
-      // A press on a clearing or a path's middle starts a new path from it.
-      const from = anchorAt(p);
+      // A press on a clearing starts a new path from it.
+      const from = clearingAt(p);
       if (from) {
-        // A new path: the one selected before isn't any more. (A click on a
-        // path's middle, with no drag, selects that path on release.)
+        // A new path: the one selected before isn't any more.
         selected = null;
         drag = { kind: 'new-path', from, at: p, start: p };
         render();
         return;
       }
-      // A press on a path selects it (its pop-up: type and delete); dragged,
-      // it bends the path's arc (bendTo).
-      selected = h && h.kind === 'path' ? { kind: 'path', index: h.index } : null;
+      // A press on a path (its middle too) selects it (its pop-up: type and
+      // delete); dragged, it bends the path's arc (bendTo). On a middle, it's
+      // that path, not one ending there.
+      const m = middleAt(p);
+      const index = m >= 0 ? m : (h && h.kind === 'path' ? h.index : -1);
+      selected = index >= 0 ? { kind: 'path', index } : null;
       if (selected) {
-        const twin = twinOf(h.index);
-        drag = { kind: 'bend', index: h.index, start: p, moved: false, last: null,
-                 before: JSON.stringify([state.paths[h.index], twin >= 0 ? state.paths[twin] : null]), twin };
+        const twin = twinOf(index);
+        drag = { kind: 'bend', index, start: p, moved: false, last: null,
+                 before: JSON.stringify([state.paths[index], twin >= 0 ? state.paths[twin] : null]), twin };
       }
       render();
       return;
@@ -1854,9 +1866,6 @@
         if (drawKind === 'special' && drawSpecial !== SPECIAL_DEFAULT) state.paths[state.paths.length - 1].special = drawSpecial;
         chooseSide(state.paths.length - 1, 'b', drag.at);
         edited = true;
-      } else if ('p' in drag.from && dist(drag.at, drag.start) < DOT_PX) {
-        // A click on a path's middle (no drag): select that path.
-        selected = { kind: 'path', index: drag.from.p };
       }
     }
     if (drag && drag.kind === 'path-end') {
@@ -2602,7 +2611,7 @@
   }
 
   function updateUpload() {
-    document.getElementById('mb-crop-notice').classList.toggle('d-none', !config.art_cropped || !hasArt());
+    document.getElementById('mb-crop-notice').classList.toggle('d-none', !config.art_cropped || !hasArt() || step !== STEP_UPLOAD);
     if (!artStep) return;
     artStep.classList.toggle('d-none', step !== STEP_UPLOAD || !!config.readonly);
     // The art is there but the name isn't: show what's left.
@@ -2829,69 +2838,6 @@
     window.addEventListener('online', () => { if (pendingArt) uploadArt(); });
   }
 
-  // The progress bar's highlight: over the current step's number and name,
-  // centred on them. A long name can be wider than its share of the bar (it
-  // spills over both sides, centred), so the highlight is measured from the
-  // text, never narrower than the step's own share.
-  const THUMB_PAD = 12;     // px either side of the text
-  const THUMB_INSET = 3;    // the bar's padding
-  // The steps' names: full, else short, else none (just the numbers): the
-  // longest that fits in every step's share of the bar, with a little room
-  // either side (map_builder.css, mb-names-*). (The highlight may reach a
-  // little past its share: placeProgressThumb.)
-  const STEP_NAME_MODES = ['mb-names-full', 'mb-names-short', 'mb-names-none'];
-  // px either side of a step's number and name, by mode: short names need
-  // more (at their narrowest they crowd the numbers: numbers only, then).
-  const STEP_NAME_ROOM = { 'mb-names-full': 4, 'mb-names-short': 10 };
-  let stepNamesWidth = null;
-  function fitStepNames() {
-    const bar = document.getElementById('mb-progress');
-    if (!bar || !bar.clientWidth || bar.clientWidth === stepNamesWidth) return;
-    stepNamesWidth = bar.clientWidth;
-    const fits = (room) => [...bar.querySelectorAll('[data-step]')].every(btn => {
-      let used = 0, shown = 0;
-      for (const child of btn.querySelectorAll('.mb-step-num, .mb-name-full, .mb-name-short, .mb-step-name:not(:has(span))')) {
-        const w = child.getBoundingClientRect().width;
-        if (w) { used += w; shown++; }
-      }
-      const gap = parseFloat(getComputedStyle(btn).columnGap) || 0;
-      return used + gap * Math.max(shown - 1, 0) + 2 * room <= btn.clientWidth;
-    });
-    for (const mode of STEP_NAME_MODES) {
-      bar.classList.remove(...STEP_NAME_MODES);
-      bar.classList.add(mode);
-      if (mode === 'mb-names-none' || fits(STEP_NAME_ROOM[mode])) break;
-    }
-  }
-  function placeProgressThumb() {
-    const bar = document.getElementById('mb-progress');
-    const thumb = document.getElementById('mb-progress-thumb');
-    const btn = bar && bar.querySelector(`[data-step="${step}"]`);
-    if (!thumb || !btn) return;
-    const area = bar.getBoundingClientRect();
-    if (!area.width) return;   // hidden (read-only): nothing to place
-    const cell = btn.getBoundingClientRect();
-    let left = Infinity, right = -Infinity;
-    for (const child of btn.children) {   // the number and the name (whichever of its labels shows)
-      const r = child.getBoundingClientRect();
-      if (!r.width) continue;
-      left = Math.min(left, r.left);
-      right = Math.max(right, r.right);
-    }
-    const centre = left < right ? (left + right) / 2 : cell.left + cell.width / 2;
-    const textWidth = left < right ? right - left + 2 * THUMB_PAD : 0;
-    const width = Math.min(Math.max(cell.width, textWidth), area.width - 2 * THUMB_INSET);
-    // Centred on the text, but kept inside the bar (the first and last steps).
-    const x = Math.min(Math.max(centre - area.left - width / 2, THUMB_INSET), area.width - THUMB_INSET - width);
-    thumb.style.left = `${x}px`;
-    thumb.style.width = `${width}px`;
-  }
-  window.addEventListener('resize', () => { fitStepNames(); placeProgressThumb(); });
-  // The step names' font (and so their widths) may load after the first layout.
-  if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(() => { stepNamesWidth = null; fitStepNames(); placeProgressThumb(); });
-  }
-
   // ── Steps and saving ──────────────────────────────────────────────────────
   function goTo(n) {
     n = Math.min(Math.max(n, 0), STEP_REVIEW);
@@ -2905,28 +2851,15 @@
     render();
     introduceStep();
   }
-  // The progress bar: a button per step, with a highlight that slides along.
-  const progress = document.getElementById('mb-progress');
-  progress.style.setProperty('--mb-steps', STEPS.length);
-  STEPS.forEach((s, i) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('role', 'listitem');
-    btn.dataset.step = i;
-    btn.innerHTML = '<span class="mb-step-num"></span><span class="mb-step-name"></span>';
-    btn.querySelector('.mb-step-num').textContent = i + 1;
-    const name = btn.querySelector('.mb-step-name');
-    if (s.short) {
-      name.innerHTML = '<span class="mb-name-full"></span><span class="mb-name-short"></span>';
-      name.querySelector('.mb-name-full').textContent = s.name;
-      name.querySelector('.mb-name-short').textContent = s.short;
-    } else {
-      name.textContent = s.name;
-    }
-    btn.addEventListener('click', () => {
-      if (i !== step) goTo(i);
-    });
-    progress.appendChild(btn);
+  // The progress bar: a button per step, with a highlight that slides along
+  // (step_progress.js).
+  stepBar = StepProgress.create({
+    bar: document.getElementById('mb-progress'),
+    thumb: document.getElementById('mb-progress-thumb'),
+    steps: STEPS,
+    prefix: 'mb',
+    current: () => step,
+    onSelect: (i) => { if (i !== step) goTo(i); },
   });
 
   // ── Rules step ───────────────────────────────────────────────────────────

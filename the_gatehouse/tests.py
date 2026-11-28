@@ -4183,3 +4183,122 @@ class ManageTestersTests(_NoLoginSignalMixin, TestCase):
         website.last_law_check = timezone.now()
         website.save()
         self.assertContains(self.client.get(reverse('admin-dashboard')), reverse('manage-testers'))
+
+
+class SubmitterEditorTests(_NoLoginSignalMixin, TestCase):
+    """A Player who submits a post becomes an Editor (at login, or when the post is
+    rejected) so they can fix and resubmit it; the Submissions tab shows a post to
+    whoever submitted it and to its designer."""
+
+    def setUp(self):
+        super().setUp()
+        def user(name, group):
+            u = User.objects.create_user(username=name, password='pw')
+            Profile.objects.filter(user=u).update(group=group, player_onboard=True)
+            u.refresh_from_db()
+            return u
+        self.submitter = user('submitter', Profile.GroupChoices.PLAYER)
+        self.designer = user('designer', Profile.GroupChoices.DESIGNER)
+        self.other = user('bystander', Profile.GroupChoices.PLAYER)
+        self.admin = user('approver', Profile.GroupChoices.ADMIN)
+        Profile.objects.filter(user=self.admin).update(admin_onboard=True)
+
+    def _post(self, status=StatusChoices.SUBMITTED, designer=None):
+        return Faction.objects.create(title='Pending Faction', animal='Fox', status=status,
+                                      designer=(designer or self.designer).profile,
+                                      submitted_by=self.submitter.profile)
+
+    def test_login_promotes_a_player_who_has_submitted(self):
+        from the_gatehouse import tasks
+        self._post(designer=self.designer)
+        with mock.patch('the_gatehouse.services.discord_oauth.discord_refresh_capability', return_value='ok'), \
+             mock.patch('the_gatehouse.services.discord_oauth.get_user_guilds', return_value=[{'id': 'ww'}]), \
+             mock.patch('the_gatehouse.services.discord_oauth.update_user_guilds'), \
+             mock.patch('the_gatehouse.services.discord_oauth.derive_guild_membership',
+                        return_value=(True, False, False, False)), \
+             mock.patch('the_gatehouse.services.discord_oauth.get_discord_display_name', return_value=None):
+            tasks.refresh_user_guilds(self.submitter)
+        self.submitter.profile.refresh_from_db()
+        self.assertEqual(self.submitter.profile.group, Profile.GroupChoices.EDITOR)
+
+    def test_rejecting_promotes_a_player_submitter_only(self):
+        post = self._post()
+        self.client.force_login(self.admin)
+        with mock.patch('the_gatehouse.views.send_discord_message_task'):
+            self.client.post(reverse('reject-post', args=[post.id]), {'message': 'Needs a thread'})
+        self.submitter.profile.refresh_from_db()
+        self.assertEqual(self.submitter.profile.group, Profile.GroupChoices.EDITOR)
+        # A Designer who submitted keeps their group.
+        other = Faction.objects.create(title='Another Faction', animal='Fox', status=StatusChoices.SUBMITTED,
+                                       designer=self.designer.profile, submitted_by=self.designer.profile)
+        with mock.patch('the_gatehouse.views.send_discord_message_task'):
+            self.client.post(reverse('reject-post', args=[other.id]), {'message': ''})
+        self.designer.profile.refresh_from_db()
+        self.assertEqual(self.designer.profile.group, Profile.GroupChoices.DESIGNER)
+
+    def _tab(self, viewer, owner):
+        self.client.force_login(viewer)
+        return self.client.get(reverse('submitted-components', args=[owner.profile.slug]),
+                               HTTP_HX_REQUEST='true')
+
+    def test_the_submitter_and_the_designer_see_it(self):
+        self._post()
+        for owner in (self.submitter, self.designer):
+            response = self._tab(owner, owner)
+            self.assertContains(response, 'Pending Faction')
+            profile_page = self.client.get(reverse('player-detail', args=[owner.profile.slug]))
+            self.assertContains(profile_page, 'submissions-tab')
+
+    def test_others_dont_and_approved_posts_never_show(self):
+        self._post()
+        self.assertEqual(self._tab(self.other, self.designer).status_code, 404)
+        self.client.force_login(self.other)
+        self.assertNotContains(self.client.get(reverse('player-detail', args=[self.designer.profile.slug])),
+                               'submissions-tab')
+        Faction.objects.update(status=StatusChoices.DEVELOPMENT)
+        self.assertNotContains(self._tab(self.designer, self.designer), 'Pending Faction')
+
+
+class DiscordDisplayNameTests(TestCase):
+    """Emoji are stripped from each name before choosing, so an emoji-only
+    name falls through to the next one instead of leaving the name blank."""
+
+    def setUp(self):
+        from allauth.socialaccount.models import SocialAccount
+        self.user = User.objects.create_user(username='djangouser')
+        self.social = SocialAccount.objects.create(
+            user=self.user, provider='discord', uid='123',
+            extra_data={'global_name': 'Foxy', 'username': 'foxhandle'},
+        )
+
+    def _name(self, nickname=None, **extra_data):
+        from the_gatehouse.services.discord_oauth import get_discord_display_name
+        if extra_data:
+            self.social.extra_data = extra_data
+            self.social.save()
+        with mock.patch('the_gatehouse.services.discord_oauth.get_ww_guild_nickname',
+                        return_value=nickname):
+            return get_discord_display_name(self.user)
+
+    def test_a_usable_nickname_wins(self):
+        self.assertEqual(self._name('Woodland Fox'), 'Woodland Fox')
+
+    def test_an_emoji_only_nickname_falls_through_to_global_name(self):
+        self.assertEqual(self._name('🦊'), 'Foxy')
+
+    def test_all_emoji_names_fall_through_to_the_discord_username(self):
+        self.assertEqual(self._name('🦊', global_name='✨🦊✨', username='foxhandle'), 'foxhandle')
+
+    def test_emoji_are_stripped_from_a_mixed_name(self):
+        self.assertEqual(self._name('Fox 🦊'), 'Fox')
+
+    def test_no_discord_account_uses_the_django_username(self):
+        from the_gatehouse.services.discord_oauth import get_discord_display_name
+        self.social.delete()
+        self.assertEqual(get_discord_display_name(self.user), 'djangouser')
+
+    def test_clean_display_name(self):
+        from the_gatehouse.services.discord_oauth import clean_display_name
+        for value in (None, '', '   ', '🦊', '👨‍👩‍👧', '❤️'):
+            self.assertIsNone(clean_display_name(value), repr(value))
+        self.assertEqual(clean_display_name(' Fox 🦊 '), 'Fox')

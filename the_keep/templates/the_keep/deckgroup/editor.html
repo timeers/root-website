@@ -157,6 +157,14 @@
         data-deckgroup-id="{{ deckgroup.id }}">
         + {% trans "Add Card" %}
         </button>
+        {% if user.profile.tester and not deckgroup.source_fingerprint %}
+        <form method="post" action="{% url 'card-builder-new' deckgroup.id %}" class="m-0">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-sm btn-outline-primary" title="Make a card in the Card Builder (beta)">
+            <i class="bi bi-postcard me-1"></i>{% trans "New card in builder" %}
+        </button>
+        </form>
+        {% endif %}
     </div>
   </div>
 {% endif %}
@@ -210,6 +218,12 @@
 
         <input type="file" id="edit-card-image" class="form-control" accept="image/*">
         </div>
+
+        {% if user.profile.tester %}
+        <a id="edit-card-builder" href="#" class="btn btn-sm btn-outline-primary mb-2 d-none">
+          <i class="bi bi-postcard me-1"></i>Open in the Card Builder <span class="badge text-bg-warning ms-1">Beta</span>
+        </a>
+        {% endif %}
 
 
         <div class="mb-2">
@@ -482,6 +496,13 @@ document.addEventListener("click", function (e) {
   document.querySelectorAll(".edit-card-tag").forEach(cb => {
     cb.checked = tags.includes(cb.value);
   });
+
+  // Testers get a link to build this card's front in the Card Builder.
+  const builder = document.getElementById("edit-card-builder");
+  if (builder) {
+    builder.href = btn.dataset.builderUrl || "#";
+    builder.classList.toggle("d-none", !btn.dataset.builderUrl);
+  }
 
   new bootstrap.Modal(document.getElementById("editCardModal")).show();
 });

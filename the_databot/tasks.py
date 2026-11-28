@@ -219,6 +219,7 @@ def ensure_profile_from_discord(discord_id, username, display_name):
     `username` may be None (e.g. when only a display name + id are known, as at
     Start) — then match by id only and, on create, derive the handle from the id."""
     from the_warroom.services.root_league_api import sanitize_discord
+    from the_gatehouse.services.discord_oauth import clean_display_name
     if not discord_id:
         return None
     discord_id = str(discord_id)
@@ -250,7 +251,9 @@ def ensure_profile_from_discord(discord_id, username, display_name):
         discord_val = sanitize_discord(f"{username or ''}{discord_id}") or discord_id
     try:
         return Profile.objects.create(
-            discord=discord_val, discord_id=discord_id, display_name=display_name,
+            # An emoji-only name cleans to None; Profile.save() then uses the
+            # discord handle, matching site login (get_discord_display_name)
+            discord=discord_val, discord_id=discord_id, display_name=clean_display_name(display_name),
         )
     except IntegrityError:
         # Lost a create race (unique discord/discord_id): fall back to the now-existing row.

@@ -6,6 +6,7 @@ from dateutil import parser, relativedelta
 from datetime import timedelta, datetime
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Max, Q
 from django.utils import timezone
 
@@ -145,34 +146,42 @@ HIRELING_MAP = {
     'h_farmer_d': 'Struggling Farmers',
 }
 
-def create_game_from_api(match_data):
-    """Create a Game object from API match data."""
+class UnresolvedLeagueTournament(Exception):
+    """The API's tournament id couldn't be matched to a round name. Raised
+    instead of creating a round/stage named after the bare id."""
 
-    date_closed = parser.parse(match_data.get('date_closed', match_data.get('date_modified')))
+    def __init__(self, tournament_id):
+        self.tournament_id = tournament_id
+        super().__init__(
+            f'Unknown RDL tournament id {tournament_id} — set League tournament id on the round in admin'
+        )
 
-    # Get or create Tournament
-    tournament, created = Tournament.objects.get_or_create(
-        name='Root Digital League'
-    )
-    
-    # Get or create Round based on API tournament name (e.g., "M04", "A08")
-    round_name = match_data.get('tournament', '')
-    game_round = None
-    if round_name:
-        game_round = get_game_round(date_closed=date_closed, round_name=round_name, tournament=tournament)
+
+def _match_date_closed(match_data):
+    # `or` rather than a .get() default: the key can be present but null
+    return parser.parse(match_data.get('date_closed') or match_data.get('date_modified'))
+
+
+def _game_fields_from_api(match_data, tournament):
+    """Game fields shared by create and update."""
+
+    date_closed = _match_date_closed(match_data)
+
+    # API tournament is a numeric id (e.g. "27"), or a legacy round name (e.g. "M04")
+    game_round = resolve_league_round(match_data.get('tournament'), date_closed, tournament)
 
     # Get deck
     deck_name = DECK_MAP.get(match_data.get('deck'))
     deck = None
     if deck_name:
         deck = Deck.objects.filter(title=deck_name).first()
-    
+
     # Get map
     map_name = MAP_MAP.get(match_data.get('board_map'))
     game_map = None
     if map_name:
         game_map = Map.objects.filter(title=map_name).first()
-    
+
     # Get undrafted faction
     undrafted_faction = None
     undrafted_vagabond = None
@@ -187,38 +196,28 @@ def create_game_from_api(match_data):
 
     # Determine game type
     game_type = Game.TypeChoices.ASYNC if match_data.get('turn_timing') == 'async' else Game.TypeChoices.LIVE
-    
-    # Get platform
-    platform = PlatformChoices.DWD
 
-    status = StatusChoices.STABLE
-    
-    random_clearing = bool(match_data.get('random_suits'))
+    return {
+        'type': game_type,
+        'platform': PlatformChoices.DWD,
+        'deck': deck,
+        'map': game_map,
+        'round': game_round,
+        'undrafted_faction': undrafted_faction,
+        'undrafted_vagabond': undrafted_vagabond,
+        'link': match_data.get('table_talk_url', ''),
+        'nickname': clean_nickname(match_data.get('title', '')),
+        'random_clearing': bool(match_data.get('random_suits')),
+        'date_posted': date_closed,
+    }
 
-    nickname = clean_nickname(match_data.get('title', ''))
 
-    notes = f"Imported from rootleague.pliskin.dev on {timezone.now().strftime('%m/%d/%y')}"
+def _set_hirelings_and_landmarks(game, match_data):
+    """Replace the game's hirelings and landmarks with the API's lists."""
 
-    # Create the game
-    game = Game.objects.create(
-        type=game_type,
-        platform=platform,
-        deck=deck,
-        map=game_map,
-        round=game_round,
-        undrafted_faction=undrafted_faction,
-        undrafted_vagabond=undrafted_vagabond,
-        link=match_data.get('table_talk_url', ''),
-        nickname=nickname,
-        random_clearing=random_clearing,
-        league_id=str(match_data['id']),
-        date_posted=date_closed,
-        official=True,
-        final=True,
-        status=status,
-        notes=notes,
-    )
-    
+    game.hirelings.clear()
+    game.landmarks.clear()
+
     hireling_keys = match_data.get('hirelings', []) or []
     landmark_keys = match_data.get('landmarks', []) or []
 
@@ -237,17 +236,167 @@ def create_game_from_api(match_data):
     # Add landmarks
     landmarks_to_add = []
     for key in landmark_keys:
-        if key:
-            title = LANDMARK_MAP.get(key)
-            if title:
-                landmark = Landmark.objects.filter(title__iexact=title).first()
-                if landmark:
-                    landmarks_to_add.append(landmark)
-                    
+        title = LANDMARK_MAP.get(key) if key else None
+        if title:
+            landmark = Landmark.objects.filter(title__iexact=title).first()
+            if landmark:
+                landmarks_to_add.append(landmark)
+
     if landmarks_to_add:
         game.landmarks.add(*landmarks_to_add)
 
+
+def _league_tournament():
+    tournament, _ = Tournament.objects.get_or_create(name='Root Digital League')
+    return tournament
+
+
+def create_game_from_api(match_data):
+    """Create a Game object from API match data."""
+
+    fields = _game_fields_from_api(match_data, _league_tournament())
+
+    notes = f"Imported from rootleague.pliskin.dev on {timezone.now().strftime('%m/%d/%y')}"
+
+    # Create the game
+    game = Game.objects.create(
+        **fields,
+        league_id=str(match_data['id']),
+        official=True,
+        final=True,
+        status=StatusChoices.STABLE,
+        notes=notes,
+    )
+
+    _set_hirelings_and_landmarks(game, match_data)
+
     return game
+
+
+def update_game_from_api(game, match_data):
+    """Update an existing Game object with new data from API."""
+
+    fields = _game_fields_from_api(match_data, _league_tournament())
+    for field, value in fields.items():
+        setattr(game, field, value)
+
+    _set_hirelings_and_landmarks(game, match_data)
+
+    game.save()
+
+    return game
+
+
+# Round names look like a letter prefix plus a number: 'M04', 'A08', 'LH01'
+LEAGUE_ROUND_NAME_RE = re.compile(r'^([A-Za-z]+)(\d+)$')
+UNRESOLVED_CACHE_TIMEOUT = 60 * 60
+ROUND_LOOKAHEAD = 3
+
+
+def _league_rounds(tournament):
+    return Round.objects.filter(
+        Q(stage__tournament=tournament) | Q(tournament=tournament, stage__isnull=True)
+    )
+
+
+def _unresolved_cache_key(tournament_id):
+    return f'rdl-unresolved-tournament-{tournament_id}'
+
+
+def _league_name_matches_id(name, tournament_id):
+    """True if the API has matches for this tournament id under this name.
+    An unknown id is a 400 from the API, so any error is treated as no match."""
+    try:
+        response = requests.get(
+            MATCH_API_URL,
+            params={'tournament': tournament_id, 'tournament__name': name, 'limit': 1},
+            headers=_API_HEADERS, timeout=30,
+        )
+        response.raise_for_status()
+        return response.json().get('count', 0) > 0
+    except (requests.RequestException, ValueError):
+        return False
+
+
+def _candidate_round_names(tournament):
+    """Names the API tournament id might belong to: the next round of each
+    stage's series first (the usual case, a round that just started), then
+    existing rounds that aren't mapped to an id yet. Names without a letter
+    prefix (the bad numeric rounds) are never candidates."""
+    rounds = _league_rounds(tournament).order_by('-start_date', '-pk')
+
+    numbers_by_prefix = {}
+    for name in rounds.values_list('name', flat=True):
+        match = LEAGUE_ROUND_NAME_RE.match(name or '')
+        if match:
+            numbers_by_prefix.setdefault(match.group(1), set()).add(int(match.group(2)))
+
+    # Look a few numbers ahead in case a round was missed (e.g. LH03's games
+    # landed in a numeric round, so LH04 follows LH02 here)
+    candidates = [
+        f'{prefix}{max(numbers) + step:02d}'
+        for step in range(1, ROUND_LOOKAHEAD + 1)
+        for prefix, numbers in numbers_by_prefix.items()
+    ]
+
+    # Then gaps in each series, newest first (LH03 when LH02 and LH04 exist)
+    for prefix, numbers in numbers_by_prefix.items():
+        candidates += [
+            f'{prefix}{number:02d}'
+            for number in range(max(numbers) - 1, 0, -1)
+            if number not in numbers
+        ]
+
+    for name in rounds.filter(league_tournament_id__isnull=True).values_list('name', flat=True):
+        if LEAGUE_ROUND_NAME_RE.match(name or '') and name not in candidates:
+            candidates.append(name)
+
+    return candidates
+
+
+def find_league_round_name(tournament_id, tournament):
+    """Return the round name the API uses for this tournament id, or None."""
+    for name in _candidate_round_names(tournament):
+        if _league_name_matches_id(name, tournament_id):
+            return name
+    return None
+
+
+def resolve_league_round(tournament_value, date_closed, tournament):
+    """Return the Round for the API's tournament value, creating it if needed.
+
+    The API now reports the tournament by its numeric id, which has to be
+    matched to a round name (e.g. 27 -> LH04) by probing the API's name filter.
+    Once matched, the id is stored on the round so later games skip the probe.
+    """
+    if not tournament_value:
+        return None
+
+    tournament_value = str(tournament_value)
+
+    # Legacy format: the round name itself
+    if not tournament_value.isdigit():
+        return get_game_round(date_closed=date_closed, round_name=tournament_value, tournament=tournament)
+
+    mapped_round = _league_rounds(tournament).filter(league_tournament_id=tournament_value).first()
+    if mapped_round:
+        return mapped_round
+
+    # Checked after the mapped lookup so a round mapped in admin applies right away
+    cache_key = _unresolved_cache_key(tournament_value)
+    if cache.get(cache_key):
+        raise UnresolvedLeagueTournament(tournament_value)
+
+    round_name = find_league_round_name(tournament_value, tournament)
+    if not round_name:
+        cache.set(cache_key, True, UNRESOLVED_CACHE_TIMEOUT)
+        raise UnresolvedLeagueTournament(tournament_value)
+
+    game_round = get_game_round(date_closed=date_closed, round_name=round_name, tournament=tournament)
+    game_round.league_tournament_id = tournament_value
+    game_round.save(update_fields=['league_tournament_id'])
+    return game_round
+
 
 def extract_round_prefix(round_name: str) -> str:
     """Extract the non-numeric prefix from a round name.
@@ -258,6 +407,10 @@ def extract_round_prefix(round_name: str) -> str:
 
 
 def get_game_round(date_closed: datetime, round_name: str, tournament: Tournament):
+    # A bare number is an API tournament id, not a round name — never create a stage for it
+    if round_name.isdigit():
+        raise UnresolvedLeagueTournament(round_name)
+
     # Add 5 days to avoid edge-case month rollover issues if the first game is showing on the previous month
     adjusted_date = date_closed + timedelta(days=5)
     # Start day of League
@@ -269,25 +422,15 @@ def get_game_round(date_closed: datetime, round_name: str, tournament: Tournamen
 
     prefix = extract_round_prefix(round_name)
 
-    # 1. Check for legacy stageless round (transition period)
-    # legacy_round = Round.objects.filter(
-    #     name=round_name, tournament=tournament, stage__isnull=True
-    # ).first()
-    # if legacy_round:
-    #     return legacy_round
-
-    # 2. Check all stages for an existing round with this name
+    # 1. Check all stages for an existing round with this name
     existing_round = Round.objects.filter(
         name=round_name, stage__tournament=tournament
     ).first()
     if existing_round:
         return existing_round
 
-    # 3. Find a stage that has rounds with the same prefix
-    matching_stage = Stage.objects.filter(
-        tournament=tournament,
-        rounds__name__regex=rf'^{re.escape(prefix)}\d'
-    ).distinct().order_by('-order').first()
+    # 2. Find a stage that has rounds with the same prefix
+    matching_stage = find_prefix_stage(prefix, tournament)
 
     if matching_stage:
         new_round = Round.objects.create(
@@ -301,7 +444,7 @@ def get_game_round(date_closed: datetime, round_name: str, tournament: Tournamen
         )
         return new_round
 
-    # 4. No matching stage — create a new stage with the prefix as its name
+    # 3. No matching stage — create a new stage with the prefix as its name
     highest_order = tournament.stages.aggregate(
         max_order=Max('order')
     )['max_order'] or 0
@@ -327,101 +470,16 @@ def get_game_round(date_closed: datetime, round_name: str, tournament: Tournamen
 
     return new_round
 
-def update_game_from_api(game, match_data):
-    """Update an existing Game object with new data from API."""
-    
-    date_closed = parser.parse(match_data.get('date_closed', match_data.get('date_modified')))
-    
-    # Get or create Tournament
-    tournament, created = Tournament.objects.get_or_create(
-        name='Root Digital League'
-    )
-    
-    # Get or create Round
-    round_name = match_data.get('tournament', '')
-    game_round = None
-    if round_name:
-        game_round = get_game_round(date_closed=date_closed, round_name=round_name, tournament=tournament)
-    
-    # Get deck
-    deck_name = DECK_MAP.get(match_data.get('deck'))
-    deck = None
-    if deck_name:
-        deck = Deck.objects.filter(title=deck_name).first()
-    
-    # Get map
-    map_name = MAP_MAP.get(match_data.get('board_map'))
-    game_map = None
-    if map_name:
-        game_map = Map.objects.filter(title=map_name).first()
-    
-    undrafted_faction_key = match_data.get('undrafted_faction')
-    undrafted_faction = None
-    undrafted_vagabond = None
-    if undrafted_faction_key in VAGABOND_MAP:
-        # Map Vagabond and set Vagabond as faction
-        undrafted_vagabond_name = VAGABOND_MAP[undrafted_faction_key]
-        undrafted_vagabond = Vagabond.objects.filter(title=undrafted_vagabond_name).first()
-    # Get undrafted faction
-    if undrafted_faction_key:
-        faction_name = FACTION_MAP.get(undrafted_faction_key)
-        if faction_name:
-            undrafted_faction = Faction.objects.filter(title=faction_name).first()
-    
-    # Determine game type
-    game_type = Game.TypeChoices.ASYNC if match_data.get('turn_timing') == 'async' else Game.TypeChoices.LIVE
-    
 
-    nickname = clean_nickname(match_data.get('title', ''))
-
-    random_clearing = bool(match_data.get('random_suits'))
-
-    # Update all fields
-    game.type = game_type
-    game.platform = PlatformChoices.DWD
-    game.deck = deck
-    game.map = game_map
-    game.round = game_round
-    game.undrafted_faction = undrafted_faction
-    game.undrafted_vagabond = undrafted_vagabond
-    game.link = match_data.get('table_talk_url', '')
-    game.nickname = nickname
-    game.random_clearing = random_clearing
-    game.date_posted = date_closed
-    
-    # Clear old hirelings
-    game.hirelings.clear()
-    game.landmarks.clear()
-
-    # Add new hirelings
-    hireling_fields = ['hirelings_a', 'hirelings_b', 'hirelings_c']
-    for field in hireling_fields:
-        key = match_data.get(field)
-        if key:
-            title = HIRELING_MAP.get(key)
-            if title:
-                hireling = Hireling.objects.filter(title__iexact=title).first()
-                if hireling:
-                    game.hirelings.add(hireling)
-
-    # Add landmarks
-    landmark_fields = ['landmark_a', 'landmark_b']
-    for field in landmark_fields:
-        key = match_data.get(field)
-        if key:
-            title = LANDMARK_MAP.get(key)
-            if title:
-                landmark = Landmark.objects.filter(title__iexact=title).first()
-                if landmark:
-                    game.landmarks.add(landmark)
+def find_prefix_stage(prefix, tournament):
+    """The latest stage holding rounds in this prefix's series (e.g. 'LH' -> LH01, LH02)."""
+    return Stage.objects.filter(
+        tournament=tournament,
+        rounds__name__regex=rf'^{re.escape(prefix)}\d'
+    ).distinct().order_by('-order').first()
 
 
-
-    game.save()
-    
-    return game
-
-
+MATCH_API_URL = "https://rootleague.pliskin.dev/api/match/"
 PLAYER_API_URL = "https://rootleague.pliskin.dev/api/player/"
 _API_HEADERS = (
     {'Authorization': f'Token {settings.RDL_API_TOKEN}'}
@@ -538,7 +596,8 @@ def create_efforts_from_api(game, participants):
                         'rdl_cannonical_dwd': full_player_string,
                     }
                 )
-                send_discord_message_task.delay(f'Duplicate user {player} added.', 'user_updates')
+                if created:
+                    send_discord_message_task.delay(f'Duplicate user {player} added.', 'user_updates')
             else:
                 player, created = Profile.objects.get_or_create(
                     discord=preferred_discord,
@@ -585,7 +644,7 @@ def create_efforts_from_api(game, participants):
         
 
         # Determine if winner
-        is_winner = float(participant.get('tournament_score', 0)) > 0
+        is_winner = float(participant.get('tournament_score') or 0) > 0
         
         # Get score, handle null values
         score = participant.get('game_score')

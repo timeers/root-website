@@ -355,9 +355,25 @@ class ExpansionDeleteView(LoginRequiredMixin, UserPassesTestMixin, DeleteView):
 @player_required
 def new_components(request):
     admin_view = request.user.profile.admin
+    # The post types, as tiles. `image`: a square static image (optional; a
+    # tile without one shows just its name).
+    options = [
+        {'label': _('Faction'), 'url': reverse('faction-create'), 'image': None},
+        {'label': _('Map'), 'url': reverse('map-create'), 'image': None},
+        {'label': _('Deck'), 'url': reverse('deck-create'), 'image': None},
+        {'label': _('Vagabond'), 'url': reverse('vagabond-create'), 'image': None},
+        {'label': _('Landmark'), 'url': reverse('landmark-create'), 'image': None},
+        {'label': _('Hireling'), 'url': reverse('hireling-create'), 'image': None},
+        {'label': _('Clockwork Faction'), 'url': reverse('clockwork-create'), 'image': None},
+        {'label': _('House Rule'), 'url': reverse('tweak-create'), 'image': None},
+
+    ]
+    if admin_view:
+        options.append({'label': _('Expansion'), 'url': reverse('expansion-create'), 'image': None})
     context = {
         'title': 'New Post',
         'admin_view': admin_view,
+        'options': options,
     }
     return render(request, 'the_keep/new.html', context=context)
 
@@ -5741,6 +5757,9 @@ def edit_card(request, card_id):
         if form.is_valid():
             card = form.save(commit=False)
             card.tags = json.loads(request.POST.get("tags", "[]"))
+            if 'front_image' in request.FILES:
+                # An uploaded front replaces the Card Builder's: its next save re-renders.
+                card.design_fingerprint = ''
             card.save()
             return render(request, "the_keep/deckgroup/partials/card_row.html", {
                 "card": card,

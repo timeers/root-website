@@ -27,6 +27,9 @@ IMAGE_FIELDS_CONFIG = {
     'Piece':           {'fields': {'small_icon': ICON_MAX, 'back_image': ICON_MAX}},
     'ForgedDeckGroup': {'fields': {'back_image': MEDIUM_MAX}},
     'ForgedCard':      {'fields': {'front_image': MEDIUM_MAX}},
+    # Card Builder source images: stored as small WebP at upload, so the resize
+    # is a no-op; listed for the file-deletion handler.
+    'ForgedCardDesignImage': {'fields': {'image': FORGE_MAX}},
 }
 
 

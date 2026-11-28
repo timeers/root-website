@@ -145,6 +145,8 @@ class MapSubmitForm(MapCreateForm):
         'lore', 'description', 'ww_link', 'bgg_link', 'tts_link', 'wr_link', 'fr_link',
         'pnp_link', 'stl_link', 'based_on', 'version', 'artist', 'river_clearings',
     }
+    # The link rule is require_thread_link's (clean), not PostCreateForm's.
+    require_post_links = False
     OPTIONAL_LINK_FIELDS = ('bgg_link', 'tts_link', 'wr_link', 'fr_link', 'pnp_link', 'stl_link')
 
     def __init__(self, *args, forged=None, **kwargs):

@@ -2429,15 +2429,14 @@ class MatchLinkGameTests(TestCase):
         self.assertFalse(series.winners.exists())
         self.assertEqual(series.status, CompetitionStatus.PENDING)
 
-    def test_unlink_reopens_the_completed_tournament(self):
-        """reevaluate_round_status never reopens a COMPLETED round, which is the
-        opposite of what unlinking means -- reopen_round is the correct call.
-        The fixture hides both stages and rounds, so completion lands on the
-        tournament and the hidden stage/round stay ACTIVE throughout."""
+    def test_link_and_unlink_leave_the_tournament_open(self):
+        """Finishing the last scheduled match no longer closes anything:
+        competitions close only by end date or by a moderator. Unlinking keeps
+        the hidden stage/round and the tournament ACTIVE too."""
         game = self._game([(self.p1, self.faction_a), (self.p2, self.faction_b)])
         self._link(game)
         self.tournament.refresh_from_db()
-        self.assertEqual(self.tournament.status, CompetitionStatus.COMPLETED)
+        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
 
         self._unlink()
         for obj in (self.tournament, self.stage, self.round):
@@ -6742,6 +6741,19 @@ class DraftStatisticsTests(TestCase):
     def _games_counted(self, **params):
         return self._get(threshold=0, **params).context['stats']['games_counted']
 
+    def test_the_content_filter_defaults_to_official_only(self):
+        self._four()
+        fan = self._game([(self.otters, None), (self.lizards, None),
+                          (self.birds, None), (self.mice, None)], leftover=self.cats)
+        Game.objects.exclude(pk=fan.pk).update(official=True)
+        Game.objects.filter(pk=fan.pk).update(official=False)
+        response = self._get(threshold=0)
+        self.assertEqual(response.context['form']['official'].value(), 'true')
+        self.assertEqual(response.context['stats']['games_counted'], 1)
+        self.assertFalse(response.context['has_filters'])
+        # "All Games" (an empty choice) is kept, not replaced by the default.
+        self.assertEqual(self._games_counted(official=''), 2)
+
     def test_the_factions_filter_counts_drafts_where_it_was_left_over(self):
         """The fix: "in the draft", not just played. Lizards are the leftover."""
         self._four()
@@ -6873,8 +6885,8 @@ class HiddenLevelNormalizationTests(TestCase):
 
 
 class HiddenLevelAutoCompleteTests(TestCase):
-    """Bracket auto-completion skips hidden levels and completes the nearest
-    visible ancestor; reopen_round reverses it with is_active/end_date guards."""
+    """Brackets never auto-complete a round/stage/tournament; reopen_round
+    reverses an old completion with is_active/end_date guards."""
 
     def _layout(self, *, use_stages, use_rounds,
                 access=Tournament.RecordingAccessTypes.MODERATORS):
@@ -6889,8 +6901,15 @@ class HiddenLevelAutoCompleteTests(TestCase):
                                           status=CompetitionStatus.COMPLETED)
 
     def _complete(self):
-        from the_warroom.services.bracket import BracketService
-        BracketService._check_round_complete(self.round)
+        """Mark the nearest visible level COMPLETED, as the old bracket
+        auto-completion did (or a moderator's close would)."""
+        if self.stage.use_rounds:
+            Round.objects.filter(pk=self.round.pk).update(status=CompetitionStatus.COMPLETED)
+        if self.tournament.use_stages:
+            Stage.objects.filter(pk=self.stage.pk).update(status=CompetitionStatus.COMPLETED)
+        else:
+            Tournament.objects.filter(pk=self.tournament.pk).update(
+                status=CompetitionStatus.COMPLETED)
         for obj in (self.tournament, self.stage, self.round):
             obj.refresh_from_db()
 
@@ -6900,40 +6919,16 @@ class HiddenLevelAutoCompleteTests(TestCase):
         for obj in (self.tournament, self.stage, self.round):
             obj.refresh_from_db()
 
-    def test_rounds_off_completes_the_stage(self):
-        self._layout(use_stages=True, use_rounds=False)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.stage.status, CompetitionStatus.COMPLETED)
-        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
-
-    def test_stages_off_last_round_completes_the_tournament(self):
-        self._layout(use_stages=False, use_rounds=True)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.COMPLETED)
-        self.assertEqual(self.stage.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.tournament.status, CompetitionStatus.COMPLETED)
-
-    def test_stages_off_open_round_keeps_tournament_open(self):
-        self._layout(use_stages=False, use_rounds=True)
-        Round.objects.create(stage=self.stage, round_number=2)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.COMPLETED)
-        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
-
-    def test_both_off_completes_the_tournament(self):
-        self._layout(use_stages=False, use_rounds=False)
-        self._complete()
-        self.assertEqual(self.round.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.stage.status, CompetitionStatus.ACTIVE)
-        self.assertEqual(self.tournament.status, CompetitionStatus.COMPLETED)
-        self.assertFalse(Round.objects.is_available().filter(pk=self.round.pk).exists())
-
-    def test_registered_access_never_auto_completes(self):
-        self._layout(use_stages=False, use_rounds=False,
-                     access=Tournament.RecordingAccessTypes.REGISTERED)
-        self._complete()
-        self.assertEqual(self.tournament.status, CompetitionStatus.ACTIVE)
+    def test_finishing_every_series_closes_nothing(self):
+        from the_warroom.services.bracket import BracketService
+        for use_stages, use_rounds in ((True, True), (True, False),
+                                       (False, True), (False, False)):
+            with self.subTest(use_stages=use_stages, use_rounds=use_rounds):
+                self._layout(use_stages=use_stages, use_rounds=use_rounds)
+                BracketService.on_game_complete(self.match)
+                for obj in (self.tournament, self.stage, self.round):
+                    obj.refresh_from_db()
+                    self.assertEqual(obj.status, CompetitionStatus.ACTIVE)
 
     def test_hidden_round_reopens_the_completed_tournament(self):
         self._layout(use_stages=False, use_rounds=False)
@@ -8462,3 +8457,333 @@ class EloLastCalculatedTests(TestCase):
             _refresh_one_rootelo_system(system)
         system.refresh_from_db()
         self.assertIsNotNone(system.last_calculated_at)
+
+    # ── the feed's updated_at ────────────────────────────────────────────────
+
+    def _refresh_with(self, feed=None, *, json_error=False, **system_kw):
+        """Refresh a fresh ROOTELO system from a mocked feed; returns
+        (system, summary)."""
+        from the_warroom.tasks import _refresh_one_rootelo_system
+        system = self.EloSystem.objects.create(
+            name=f"Feed {self.EloSystem.objects.count()}",
+            api_url="https://example.com/feed.json", **system_kw)
+        with mock.patch('the_warroom.tasks.requests.get') as get:
+            if json_error:
+                get.return_value.json.side_effect = ValueError("not json")
+            else:
+                get.return_value.json.return_value = feed
+            summary = _refresh_one_rootelo_system(system)
+        system.refresh_from_db()
+        return system, summary
+
+    def test_rootelo_refresh_stamps_the_feeds_updated_at(self):
+        expected = datetime(2026, 11, 28, 0, 27, tzinfo=dt_timezone.utc)
+        system, summary = self._refresh_with({'updated_at': '2026-11-28 00:27 UTC', 'players': {}})
+        self.assertEqual(system.last_calculated_at, expected)
+        self.assertEqual(summary['updated_at'], expected)
+
+    def test_rootelo_refresh_accepts_an_iso_updated_at(self):
+        system, _ = self._refresh_with({'updated_at': '2026-11-28T00:27:00+00:00', 'players': {}})
+        self.assertEqual(system.last_calculated_at, datetime(2026, 11, 28, 0, 27, tzinfo=dt_timezone.utc))
+
+    def test_rootelo_refresh_falls_back_to_now_on_a_bad_updated_at(self):
+        for value in ('garbage', '5', '', 12345):
+            with self.subTest(value=value):
+                before = timezone.now()
+                system, summary = self._refresh_with({'updated_at': value, 'players': {}})
+                self.assertIsNone(summary['updated_at'])
+                self.assertGreaterEqual(system.last_calculated_at, before)
+                self.assertLessEqual(system.last_calculated_at, timezone.now())
+
+    def test_rootelo_refresh_clamps_a_future_updated_at_to_now(self):
+        ahead = (timezone.now() + timedelta(days=1)).strftime('%Y-%m-%d %H:%M UTC')
+        system, _ = self._refresh_with({'updated_at': ahead, 'players': {}})
+        self.assertLessEqual(system.last_calculated_at, timezone.now())
+
+    def test_rootelo_refresh_writes_nothing_for_a_bad_feed(self):
+        from the_warroom.models import EloParticipant
+        for kw in ({'feed': []}, {'feed': {'players': []}}, {'json_error': True}):
+            with self.subTest(**{k: repr(v) for k, v in kw.items()}):
+                system, summary = self._refresh_with(**kw)
+                self.assertTrue(summary['error'])
+                self.assertIsNone(system.last_calculated_at)
+                self.assertFalse(EloParticipant.objects.filter(elo_system=system).exists())
+
+    def test_rootelo_refresh_still_upserts_players_with_updated_at(self):
+        from the_warroom.models import EloParticipant
+        player = Profile.objects.create(discord="feedfox")
+        system, summary = self._refresh_with(
+            {'updated_at': '2026-11-28 00:27 UTC',
+             'players': {player.slug: {'elo': 1400, 'rank': 1, 'tier': 'fox', 'games': 57, 'wins': 29.0}}},
+            url_key_source=self.EloSystem.UrlKeySource.SLUG)
+        self.assertEqual(summary['created'], 1)
+        ep = EloParticipant.objects.get(elo_system=system, player=player)
+        self.assertEqual((ep.rating, ep.rank, ep.tier), (1400, 1, 'fox'))
+
+
+class RdlImportTests(TestCase):
+    """Root Digital League API import: the API reports a match's tournament
+    as a numeric id, which must resolve to a named round, never a stage named
+    after the id."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.designer = Profile.objects.create(discord='rdldesigner')
+        self.player = Profile.objects.create(discord='rdlplayer', rdl_cannonical_dwd='Player+12')
+        self.tournament = Tournament.objects.create(name='Root Digital League')
+        self.lh_stage = Stage.objects.create(tournament=self.tournament, name='Landmarks & Hirelings', order=1)
+        Round.objects.create(name='LH01', stage=self.lh_stage, tournament=self.tournament, round_number=1)
+        Round.objects.create(name='LH02', stage=self.lh_stage, tournament=self.tournament, round_number=2)
+        self.hireling = Hireling.objects.create(
+            title='Forest Patrol', animal='Cat', designer=self.designer,
+            status=StatusChoices.STABLE, official=True)
+        self.landmark = Landmark.objects.create(
+            title='Lost City', designer=self.designer,
+            status=StatusChoices.STABLE, official=True)
+
+        for target in ('the_gatehouse.tasks.send_discord_message_task.delay',
+                       'the_warroom.tasks.send_rich_discord_message_task.delay',
+                       'the_warroom.services.root_league_api.send_discord_message_task.delay',
+                       'the_warroom.tasks.time.sleep'):
+            patcher = mock.patch(target)
+            setattr(self, target.rsplit('.', 2)[-2] + '_mock', patcher.start())
+            self.addCleanup(patcher.stop)
+        self.rich_delay = self.send_rich_discord_message_task_mock
+
+    # ── helpers ──
+
+    def _match(self, match_id=1, tournament='27', **kw):
+        data = {
+            'id': match_id, 'tournament': tournament, 'title': 'Live',
+            'hirelings': ['h_cats_p'], 'landmarks': ['lm_lc'],
+            'date_closed': '2026-11-20T10:00:00Z', 'date_modified': '2026-11-20T10:00:00Z',
+            'turn_timing': 'live', 'deck': 'e&p', 'board_map': 'winter', 'random_suits': True,
+            'participants': [{
+                'player': 'Player+12', 'player_id': 1, 'coalition': None, 'faction': 'cats',
+                'game_score': 30, 'dominance': '', 'tournament_score': '1.00', 'turn_order': 1,
+            }],
+        }
+        data.update(kw)
+        return data
+
+    def _response(self, payload, status=200):
+        response = mock.Mock(status_code=status)
+        response.json.return_value = payload
+        if status >= 400:
+            import requests
+            response.raise_for_status.side_effect = requests.HTTPError(str(status))
+        return response
+
+    def _api(self, names_by_id, pages=None):
+        """Fake requests.get: name probes answer from names_by_id
+        ({'27': 'LH04'}); match listing calls return pages in order."""
+        pages = list(pages or [])
+
+        def fake_get(url, params=None, **kwargs):
+            params = params or {}
+            if 'tournament__name' in params and 'tournament' in params:
+                name = names_by_id.get(str(params['tournament']))
+                return self._response({'count': 5 if name == params['tournament__name'] else 0})
+            if pages:
+                return self._response(pages.pop(0))
+            return self._response({'results': [], 'next': None})
+
+        patcher = mock.patch('requests.get', side_effect=fake_get)
+        get = patcher.start()
+        self.addCleanup(patcher.stop)
+        return get
+
+    def _probe_calls(self, get):
+        return [c for c in get.call_args_list if 'tournament__name' in (c.kwargs.get('params') or {})]
+
+    def _resolve(self, value):
+        from the_warroom.services.root_league_api import resolve_league_round
+        return resolve_league_round(value, timezone.now(), self.tournament)
+
+    # ── hirelings / landmarks ──
+
+    def test_update_keeps_list_format_hirelings_and_landmarks(self):
+        from the_warroom.services.root_league_api import create_game_from_api, update_game_from_api
+        self._api({'27': 'LH03'})
+        game = create_game_from_api(self._match(tournament='LH03'))
+        self.assertEqual(list(game.hirelings.all()), [self.hireling])
+
+        update_game_from_api(game, self._match(tournament='LH03'))
+
+        game.refresh_from_db()
+        self.assertEqual(list(game.hirelings.all()), [self.hireling])
+        self.assertEqual(list(game.landmarks.all()), [self.landmark])
+
+    # ── tournament id → round ──
+
+    def test_numeric_id_resolves_to_existing_unmapped_round_and_saves_id(self):
+        lh03 = Round.objects.create(name='LH03', stage=self.lh_stage, tournament=self.tournament, round_number=3)
+        get = self._api({'26': 'LH03'})
+
+        self.assertEqual(self._resolve('26'), lh03)
+        lh03.refresh_from_db()
+        self.assertEqual(lh03.league_tournament_id, '26')
+
+        get.reset_mock()
+        self.assertEqual(self._resolve('26'), lh03)
+        get.assert_not_called()
+
+    def test_numeric_id_for_next_round_creates_it_in_the_series_stage(self):
+        self._api({'27': 'LH03'})
+
+        game_round = self._resolve('27')
+
+        self.assertEqual(game_round.name, 'LH03')
+        self.assertEqual(game_round.stage, self.lh_stage)
+        self.assertEqual(game_round.league_tournament_id, '27')
+        self.assertFalse(Stage.objects.filter(name='27').exists())
+
+    def test_skipped_round_is_found_by_looking_ahead_and_back(self):
+        self._api({'27': 'LH04', '26': 'LH03'})
+
+        self.assertEqual(self._resolve('27').name, 'LH04')
+        # LH03 is now a gap between LH02 and LH04
+        self.assertEqual(self._resolve('26').name, 'LH03')
+
+    def test_unresolved_id_raises_caches_miss_and_creates_nothing(self):
+        from the_warroom.services.root_league_api import UnresolvedLeagueTournament
+        get = self._api({})
+        stages, rounds = Stage.objects.count(), Round.objects.count()
+
+        with self.assertRaises(UnresolvedLeagueTournament):
+            self._resolve('99')
+        self.assertEqual((Stage.objects.count(), Round.objects.count()), (stages, rounds))
+
+        get.reset_mock()
+        with self.assertRaises(UnresolvedLeagueTournament):
+            self._resolve('99')
+        get.assert_not_called()
+
+        # Mapping a round in admin applies even while the miss is cached
+        lh03 = Round.objects.create(name='LH03', stage=self.lh_stage, tournament=self.tournament,
+                                    round_number=3, league_tournament_id='99')
+        self.assertEqual(self._resolve('99'), lh03)
+
+    def test_numeric_stage_is_not_a_candidate_prefix(self):
+        bad_stage = Stage.objects.create(tournament=self.tournament, name='26', order=2)
+        Round.objects.create(name='26', stage=bad_stage, tournament=self.tournament, round_number=1)
+        get = self._api({'27': 'LH03'})
+
+        self._resolve('27')
+
+        probed = {c.kwargs['params']['tournament__name'] for c in self._probe_calls(get)}
+        self.assertFalse(any(name.isdigit() or name.startswith('2') for name in probed))
+
+    def test_legacy_round_name_uses_prefix_logic(self):
+        get = self._api({})
+
+        game_round = self._resolve('LH03')
+
+        self.assertEqual(game_round.name, 'LH03')
+        self.assertEqual(game_round.stage, self.lh_stage)
+        self.assertEqual(self._probe_calls(get), [])
+
+    def test_get_game_round_refuses_a_numeric_name(self):
+        from the_warroom.services.root_league_api import get_game_round, UnresolvedLeagueTournament
+        with self.assertRaises(UnresolvedLeagueTournament):
+            get_game_round(date_closed=timezone.now(), round_name='26', tournament=self.tournament)
+
+    # ── tasks ──
+
+    def test_import_counts_unresolved_id_as_error(self):
+        from the_warroom.tasks import import_league_games
+        self._api({}, pages=[{'results': [self._match(tournament='99')], 'next': None}])
+
+        summary = import_league_games()
+
+        self.assertIn('1 errors', summary)
+        self.assertFalse(Game.objects.filter(league_id='1').exists())
+        fields = self.rich_delay.call_args.kwargs['fields']
+        self.assertIn('Unknown RDL tournament id 99', fields[0]['value'])
+
+    def test_update_sends_one_summary_and_skips_unclosed(self):
+        from the_warroom.services.root_league_api import create_game_from_api
+        from the_warroom.tasks import update_league_games
+        self._api({'27': 'LH03'})
+        for match_id in (1, 2):
+            create_game_from_api(self._match(match_id=match_id))
+        modified = {'date_modified': '2026-11-21T10:00:00Z'}
+        self._api({'27': 'LH03'}, pages=[
+            {'results': [self._match(match_id=1, **modified), self._match(match_id=3, date_closed=None)],
+             'next': 'page2'},
+            {'results': [self._match(match_id=2, **modified)], 'next': None},
+        ])
+
+        summary = update_league_games()
+
+        self.assertIn('2 updated, 1 skipped, 0 errors', summary)
+        self.assertEqual(self.rich_delay.call_count, 1)
+
+    def test_update_with_no_results_does_not_crash(self):
+        from the_warroom.tasks import update_league_games
+        self._api({})
+        self.assertIn('0 updated', update_league_games())
+
+    # ── cleanup command ──
+
+    def _numeric_round(self, name='26'):
+        stage = Stage.objects.create(tournament=self.tournament, name=name, order=5)
+        game_round = Round.objects.create(name=name, stage=stage, tournament=self.tournament, round_number=1)
+        game = Game.objects.create(round=game_round, league_id=f'g{name}')
+        return stage, game_round, game
+
+    def _fix(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command('fix_rdl_numeric_rounds', *args, stdout=out)
+        return out.getvalue()
+
+    def test_cleanup_merges_into_existing_round(self):
+        lh03 = Round.objects.create(name='LH03', stage=self.lh_stage, tournament=self.tournament, round_number=3)
+        stage, numeric, game = self._numeric_round()
+        self._api({'26': 'LH03'})
+
+        self._fix('--apply')
+
+        game.refresh_from_db()
+        lh03.refresh_from_db()
+        self.assertEqual(game.round, lh03)
+        self.assertEqual(lh03.league_tournament_id, '26')
+        self.assertFalse(Round.objects.filter(pk=numeric.pk).exists())
+        self.assertFalse(Stage.objects.filter(pk=stage.pk).exists())
+
+    def test_cleanup_merges_into_round_the_import_already_mapped(self):
+        lh03 = Round.objects.create(name='LH03', stage=self.lh_stage, tournament=self.tournament, round_number=3)
+        stage, numeric, game = self._numeric_round()
+        self._api({'26': 'LH03'})
+        # A new LH03 game imported before the cleanup maps the id onto LH03
+        self.assertEqual(self._resolve('26'), lh03)
+
+        self._fix('--apply')
+
+        game.refresh_from_db()
+        self.assertEqual(game.round, lh03)
+        self.assertFalse(Round.objects.filter(pk=numeric.pk).exists())
+        self.assertFalse(Stage.objects.filter(pk=stage.pk).exists())
+
+    def test_cleanup_renames_in_order_and_dry_run_changes_nothing(self):
+        stage26, round26, game26 = self._numeric_round('26')
+        _stage27, round27, game27 = self._numeric_round('27')
+        self._api({'26': 'LH03', '27': 'LH04'})
+
+        output = self._fix()
+        self.assertIn('Dry run', output)
+        round26.refresh_from_db()
+        self.assertEqual(round26.name, '26')
+
+        self._fix('--apply')
+
+        round26.refresh_from_db()
+        round27.refresh_from_db()
+        self.assertEqual((round26.name, round26.stage, round26.league_tournament_id), ('LH03', self.lh_stage, '26'))
+        self.assertEqual((round27.name, round27.stage, round27.league_tournament_id), ('LH04', self.lh_stage, '27'))
+        self.assertFalse(Stage.objects.filter(name__in=['26', '27']).exists())
+        game26.refresh_from_db()
+        self.assertEqual(game26.round, round26)

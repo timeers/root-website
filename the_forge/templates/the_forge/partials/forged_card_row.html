@@ -43,7 +43,8 @@
                 data-card-name="{{ card.name|default:'' }}"
                 data-card-text="{{ card.text|default:'' }}"
                 data-card-image="{% if card.front_image %}{{ card.front_image.url }}{% endif %}"
-                data-card-tags='{{ card.tags|json_encode|default:"[]" }}'>
+                data-card-tags='{{ card.tags|json_encode|default:"[]" }}'
+                {% if user.profile.tester %}data-builder-url="{% url 'forge-card-builder' card.id %}"{% endif %}>
           Edit
         </button>
         <button type="button"

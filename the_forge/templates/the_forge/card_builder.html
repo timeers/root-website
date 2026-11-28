@@ -1,0 +1,31 @@
+{% extends 'the_keep/base.html' %}
+{% load static %}
+
+{% block title %}Card Builder - {{ card }} | {% endblock %}
+
+{% block styles %}
+<link rel="stylesheet" href="{% static 'the_forge/forge_richtext.css' %}">
+<link rel="stylesheet" href="{% static 'the_keep/card_builder.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="mb-0 root-title"><i class="bi bi-postcard me-2"></i><span id="cb-page-title">{{ card }}</span>
+            <span class="badge text-bg-warning align-middle fs-6">Beta</span></h2>
+        <a href="{{ deck_url }}" class="btn btn-outline-secondary">
+            <i class="bi bi-arrow-left me-1"></i>Back to {{ group.name|default:faction.faction_name }}
+        </a>
+    </div>
+
+    {% include 'the_keep/includes/card_builder.html' %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'the_keep/step_progress.js' %}"></script>
+<script src="{% static 'the_keep/card_text.js' %}"></script>
+<script src="{% static 'the_keep/card_deck.js' %}"></script>
+<script src="{% static 'the_forge/forge_richtext.js' %}"></script>
+<script src="{% static 'the_keep/card_builder.js' %}"></script>
+{% endblock %}

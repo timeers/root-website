@@ -5,8 +5,18 @@
 ### New Features
 - Beta Tester permissions
 
+### Improvements
+- Better Component submission page
+- Better link section on Post form
+- Draft statistics defaults to Official Content only
+
 ### Bug Fixes
 - Qualifiers use tier check instead of rank check because ranked players in RootELO don't always have a rank
+- Users can always edit their rejected posts to resubmit even if they don't have any of their own posts
+- Tournaments no longer auto close when the last scheduled match is played
+- RDL import uses the new tournament id instead of getting the name from the API on first pass
+- Emoji only displaynames now reliably fall back to username
+- Qualifier pages now use RootElo's "updated_at" instead of the last pull from the API
 
 ## [1.13.20] - 2026-11-23 Qualifiers
 

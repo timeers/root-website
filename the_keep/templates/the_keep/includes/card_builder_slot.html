@@ -1,0 +1,21 @@
+{% comment %}
+One image slot in the Card Builder (card_builder.html): the image, or an empty
+frame, with Upload/Replace and Remove. `slot` names it for card_builder.js
+(fillSlot); `reset` adds the art's Reset size button.
+{% endcomment %}
+<div class="cb-slot" id="cb-{{ slot }}-slot">
+    <div class="cb-slot-thumb"><i class="bi bi-image"></i></div>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-primary cb-slot-upload">
+            <i class="bi bi-upload me-1"></i><span>Upload</span>
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-danger cb-slot-remove">
+            <i class="bi bi-x-lg me-1"></i>Remove
+        </button>
+        {% if reset %}
+        <button type="button" class="btn btn-sm btn-outline-secondary cb-slot-reset">
+            <i class="bi bi-arrow-counterclockwise me-1"></i>Reset size
+        </button>
+        {% endif %}
+    </div>
+</div>

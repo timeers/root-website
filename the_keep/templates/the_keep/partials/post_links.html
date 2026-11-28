@@ -1,0 +1,55 @@
+{% load static %}
+{% comment %}
+The post form's Links card, in the Forge's style (the_forge/partials/_submit_links.html):
+icon inputs, the links that satisfy the rule first and the rest under "Add more
+links", revealed once one of the first is valid. Editing opens them all.
+Configured by PostCreateForm.link_inputs; the script is the_keep/link_inputs.js.
+RootJam's row shows only for a RootJam expansion (post_form.html's
+updateRootjamVisibility).
+{% endcomment %}
+{% with cfg=form.link_inputs %}
+<link rel="stylesheet" href="{% static 'the_keep/link_inputs.css' %}">
+<div class="soft-shadow" data-link-inputs
+     data-thread-links="{{ cfg.thread_links }}" data-also-counts="{{ cfg.also_counts }}"
+     data-missing-message="{{ cfg.missing_message }}"
+     data-ww-guild="{{ cfg.ww_guild_id }}" data-wr-guild="{{ cfg.wr_guild_id }}" data-fr-guild="{{ cfg.fr_guild_id }}"
+     {% if cfg.open %}data-open="1"{% endif %} {% if cfg.toggle_always %}data-toggle-always="1"{% endif %}>
+  <span class="h5 root-title">Links</span>
+  <p class="form-text mb-3">
+    A thread on Woodland Warriors, French Root or Board Game Geek is required{% if cfg.is_admin %} (or a Leder Games link){% endif %}.
+    On Woodland Warriors, head to the fan-content section to create your own thread.
+    You can also add additional links.
+  </p>
+
+  <div data-link-required>
+    <p class="fw-semibold mb-2">One of these is required</p>
+    {% include 'the_keep/partials/link_row.html' with field=form.ww_link key='ww' icon='WW.webp' alt='Woodland Warriors' %}
+    {% if form.fr_link %}
+      {% include 'the_keep/partials/link_row.html' with field=form.fr_link key='fr' icon='FR.webp' alt='French Root' %}
+    {% endif %}
+    {% include 'the_keep/partials/link_row.html' with field=form.bgg_link key='bgg' icon='BGG.webp' alt='Board Game Geek' %}
+    {% if form.leder_games_link %}
+      {% include 'the_keep/partials/link_row.html' with field=form.leder_games_link key='leder' icon='LG.webp' alt='Leder Games' %}
+    {% endif %}
+    {% if form.rootjam_link %}
+      {% include 'the_keep/partials/link_row.html' with field=form.rootjam_link key='rootjam' icon='RootJam.webp' alt='RootJam' hidden=True %}
+    {% endif %}
+  </div>
+
+  <div class="mt-3" style="display: none;" data-link-toggle>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-link-toggle-btn aria-expanded="false">
+      <i class="bi bi-plus-circle"></i> Add more links
+    </button>
+  </div>
+
+  <div class="mt-3" style="display: none;" data-link-more>
+    {% include 'the_keep/partials/link_row.html' with field=form.tts_link key='tts' icon='TTS.webp' alt='Tabletop Simulator' %}
+    {% if form.wr_link %}
+      {% include 'the_keep/partials/link_row.html' with field=form.wr_link key='wr' icon='WR.webp' alt='Weird Root' %}
+    {% endif %}
+    {% include 'the_keep/partials/link_row.html' with field=form.pnp_link key='pnp' icon='PNP.webp' alt='Print & Play' %}
+    {% include 'the_keep/partials/link_row.html' with field=form.stl_link key='stl' icon='STL.webp' alt='STL Files' %}
+  </div>
+</div>
+<script src="{% static 'the_keep/link_inputs.js' %}"></script>
+{% endwith %}

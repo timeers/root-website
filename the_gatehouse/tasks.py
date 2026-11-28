@@ -388,10 +388,12 @@ def refresh_user_guilds(user, budget=None):
 
     # Promote a Woodland Warriors or RTT member who's still Outcast/Player
     # (moved here from the login signal so it runs against FRESH membership, incl.
-    # first login).
+    # first login). One who designs, co-designs, moderates or has submitted a post
+    # becomes an Editor (a submitter needs it to fix and resubmit a rejected post).
     if profile.group in ('O', 'P') and (in_ww or in_rtt):
         has_posts = Post.objects.filter(
             Q(designer=profile) | Q(co_designers=profile) | Q(moderators=profile)
+            | Q(submitted_by=profile)
         ).exists()
         if has_posts:
             profile.group = 'E'

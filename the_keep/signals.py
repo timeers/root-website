@@ -5,7 +5,7 @@ from django.dispatch import receiver
 from .models import (
     Map, Deck, Faction, Vagabond, Hireling, Landmark, Tweak,
     Expansion, LawGroup, RulesFile, DeckGroup, Card, CardDeck,
-    Post, TTSAsset,
+    Post, TTSAsset, CardDesignImage,
 )
 from the_gatehouse.models import Profile
 from .services.slugify_titles import (
@@ -101,6 +101,12 @@ def delete_rulesfile_file(sender, instance, **kwargs):
 def delete_card_image(sender, instance, **kwargs):
     if instance.front_image and os.path.isfile(instance.front_image.path):
         os.remove(instance.front_image.path)
+
+# Delete Card Builder source images
+@receiver(post_delete, sender=CardDesignImage)
+def delete_card_design_image(sender, instance, **kwargs):
+    if instance.image and os.path.isfile(instance.image.path):
+        os.remove(instance.image.path)
 
 # Delete deck sprite sheets
 @receiver(post_delete, sender=CardDeck)

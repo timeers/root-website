@@ -2188,6 +2188,16 @@ def _can_view_submissions(user, player):
     return profile is not None and (profile == player or profile.admin)
 
 
+def _submissions_for(player):
+    """A profile's Submissions tab: the submitted and rejected posts they
+    submitted, or that someone else submitted naming them as the designer."""
+    from the_keep.models import StatusChoices
+    return Post.objects.filter(
+        Q(submitted_by=player) | Q(designer=player),
+        status__in=[StatusChoices.SUBMITTED, StatusChoices.REJECTED],
+    ).distinct()
+
+
 def player_page_view(request, slug=None):
     if slug:
         player = get_object_or_404(Profile, slug=slug.lower())
@@ -2205,7 +2215,7 @@ def player_page_view(request, slug=None):
     ).filter(status__lte=view_status).distinct()
     show_submissions = (
         _can_view_submissions(request.user, player)
-        and player.submissions.filter(status__in=['9', '8']).exists()
+        and _submissions_for(player).exists()
     )
     posts_count = components.count()
     # Feed-backed elo standings (systems with an api_url). Only these carry the
@@ -2345,10 +2355,9 @@ def submitted_component_view(request, slug):
     # Get the component from the query parameters
     component = request.GET.get('component')  # e.g., /artist/john-doe/component/?component=some_component
     # Filter posts based on the artist and the component (if provided)
+    components = _submissions_for(profile)
     if component:
-        components = profile.submissions.filter(component__icontains=component, status__in=['9', '8'])
-    else:
-        components = profile.submissions.filter(status__in=['9', '8'])
+        components = components.filter(component__icontains=component)
     # print(f'Components: {components.count()}')
     # Get the total count of components (total posts matching the filter)
     total_count = components.count()
@@ -4974,6 +4983,13 @@ def reject_post(request, post_id):
             post.status = StatusChoices.REJECTED
             post.rejection_reason = message or None
             post.save()
+
+            # The submitter fixes and resubmits it: a Player needs Editor for the
+            # edit page (refresh_user_guilds does the same at login).
+            submitter = post.submitted_by
+            if submitter and submitter.group == Profile.GroupChoices.PLAYER:
+                submitter.group = Profile.GroupChoices.EDITOR
+                submitter.save(update_fields=['group'])
 
             messages.warning(
                 request,

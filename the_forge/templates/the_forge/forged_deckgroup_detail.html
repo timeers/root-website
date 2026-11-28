@@ -44,10 +44,20 @@
   <div class="d-flex justify-content-between align-items-center mb-2">
     <h5 class="root-title m-0">Cards</h5>
     {% if can_edit %}
-      <button type="button" class="btn btn-sm btn-primary" id="add-card-btn"
-              data-deckgroup-id="{{ group.id }}">
-        + Add Card
-      </button>
+      <div class="d-flex gap-2">
+        {% if user.profile.tester %}
+        <form method="post" action="{% url 'forge-card-builder-new' group.id %}" class="m-0">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-outline-primary" title="Make a card in the Card Builder (beta)">
+            <i class="bi bi-postcard me-1"></i>New card in builder
+          </button>
+        </form>
+        {% endif %}
+        <button type="button" class="btn btn-sm btn-primary" id="add-card-btn"
+                data-deckgroup-id="{{ group.id }}">
+          + Add Card
+        </button>
+      </div>
     {% endif %}
   </div>
 
@@ -108,6 +118,12 @@
                style="max-height: 200px; display: none;">
           <input type="file" id="edit-card-image" class="form-control" accept="image/*">
         </div>
+
+        {% if user.profile.tester %}
+        <a id="edit-card-builder" href="#" class="btn btn-sm btn-outline-primary mb-2 d-none">
+          <i class="bi bi-postcard me-1"></i>Open in the Card Builder <span class="badge text-bg-warning ms-1">Beta</span>
+        </a>
+        {% endif %}
 
         <div class="mb-2">
           <label>Tags</label><br>
@@ -318,6 +334,12 @@
     document.querySelectorAll('.edit-card-tag').forEach(cb => {
       cb.checked = tags.includes(cb.value);
     });
+    // Testers get a link to build this card's front in the Card Builder.
+    const builder = document.getElementById('edit-card-builder');
+    if (builder) {
+      builder.href = btn.dataset.builderUrl || '#';
+      builder.classList.toggle('d-none', !btn.dataset.builderUrl);
+    }
     new bootstrap.Modal(document.getElementById('editCardModal')).show();
   });
 

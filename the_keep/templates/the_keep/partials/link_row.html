@@ -1,0 +1,16 @@
+{% load static %}
+{% comment %} One link input with its icon (partials/post_links.html). Context:
+field, key (the row's data-link-key), icon (in images/link_icons/), alt and,
+optionally, hidden (the row starts hidden: RootJam's, shown by the post form's
+script for a RootJam expansion). A bound error outlines the input and shows
+under it, as link_inputs.js does in the browser. {% endcomment %}
+<div class="forge-link-row" data-link-key="{{ key }}"{% if hidden %} style="display: none;"{% endif %}>
+  <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+  <div class="forge-link-input-group{% if field.errors %} forge-field-invalid{% endif %}">
+    <span class="forge-link-icon"><img src="{% static 'images/link_icons/'|add:icon %}" alt="{{ alt }}"></span>
+    {{ field }}
+  </div>
+  {% if field.errors %}
+    <div class="alert alert-danger py-2 px-3 mt-2 mb-0">{{ field.errors|striptags }}</div>
+  {% endif %}
+</div>

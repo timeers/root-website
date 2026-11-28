@@ -60,7 +60,7 @@
                     <!-- <div class="card card-body">    -->
                             <div id="form-info" class="mb-2">
                                 <small>
-                                    Post your {{ form.form_type }} here. Required fields are marked with an *. Each {{ form.form_type }} must also have a link to a BGG post{% if user.profile.in_weird_root %}, Weird Root Thread{% endif %} or Woodland Warriors Discord Thread.
+                                    Post your {{ form.form_type }} here. Required fields are marked with an *. Each {{ form.form_type }} must also have a link to a BGG post or Woodland Warriors Discord Thread.
                                 </small>
                             </div>        
                     <!-- </div> -->
@@ -295,24 +295,7 @@
 
 
                 {% comment %} Links {% endcomment %}
-                <div class='soft-shadow'>
-                    <span class="h5 root-title">Links</span>
-                    {% if form.leder_games_link %}
-                        {{ form.leder_games_link|as_crispy_field}}
-                    {% endif %}
-                    {{ form.bgg_link|as_crispy_field}}
-                    {{ form.tts_link|as_crispy_field}}
-                    {{ form.ww_link|as_crispy_field}}
-                    {% if form.wr_link %}
-                        {{ form.wr_link|as_crispy_field}}
-                    {% endif %}
-                    {% if form.fr_link %}
-                        {{ form.fr_link|as_crispy_field}}
-                    {% endif %}
-                    {{ form.pnp_link|as_crispy_field}}
-                    {{ form.stl_link|as_crispy_field}}
-                    {{ form.rootjam_link|as_crispy_field}}
-                </div>
+                {% include 'the_keep/partials/post_links.html' %}
                 {% comment %} End Links {% endcomment %}
             
                 {% if form.designer or form.co_designers or form.co_designers_can_edit or form.moderators %}
@@ -587,7 +570,8 @@
         function updateRootjamVisibility() {
             const selectedText = $('#id_expansion').find("option:selected").text().toLowerCase();
             const $rootjamField = $('#id_rootjam_link');
-            const $rootjamWrapper = $rootjamField.closest('.mb-3');
+            // (Its row in the Links card's required group: partials/post_links.html.)
+            const $rootjamWrapper = $rootjamField.closest('.forge-link-row');
 
             if (selectedText.includes("rootjam 20") || selectedText.includes("rootjam special")) {
                 $rootjamWrapper.show(); // Show the field
@@ -595,6 +579,8 @@
                 $rootjamWrapper.hide(); // Hide the field
                 $rootjamField.val('');  // Clear the input value
             }
+            // Tell the Links card's script (link_inputs.js) the required links changed.
+            if ($rootjamField.length) $rootjamField[0].dispatchEvent(new Event('input', { bubbles: true }));
         }
         
 

@@ -81,28 +81,37 @@ def get_ww_guild_nickname(user, timeout=5):
     return nick.strip() if nick and nick.strip() else None
 
 
+def clean_display_name(value):
+    """Strip emoji and whitespace; None if nothing is left (e.g. an emoji-only name)."""
+    if not value:
+        return None
+    try:
+        value = emoji.replace_emoji(value, replace='')
+    except Exception:
+        pass
+    return value.strip() or None
+
+
 def get_discord_display_name(user, timeout=5):
     try:
         social = SocialAccount.objects.get(user=user, provider="discord")
         data = social.extra_data or {}
 
         # Prefer the user's Woodland Warriors server nickname; fall back to the
-        # Discord global_name, then username, then the Django username.
-        display_name = (
-            get_ww_guild_nickname(user, timeout=timeout)
-            or data.get("global_name")
-            or data.get("username")
-            or data.get("user", {}).get("username")
-            or user.username   # fallback
+        # Discord global_name, then username, then the Django username. Each is
+        # cleaned before choosing so an emoji-only name falls through to the next.
+        candidates = (
+            lambda: get_ww_guild_nickname(user, timeout=timeout),
+            lambda: data.get("global_name"),
+            lambda: data.get("username"),
+            lambda: data.get("user", {}).get("username"),
         )
+        for candidate in candidates:
+            display_name = clean_display_name(candidate())
+            if display_name:
+                return display_name
 
-        # Emoji stripping (safe)
-        try:
-            display_name = emoji.replace_emoji(display_name, replace='').strip()
-        except Exception:
-            display_name = display_name.strip()
-
-        return display_name
+        return user.username
 
     except SocialAccount.DoesNotExist:
         # No Discord account then fallback to normal Django username

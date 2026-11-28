@@ -58,7 +58,8 @@
                 data-card-id="{{ card.id }}"
                 data-card-name="{{ card.name|default:'' }}"
                 data-card-image="{% if card.front_image %}{{ card.front_image.url }}{% endif %}"
-                data-card-tags='{{ card.tags|json_encode|default:"[]" }}'>
+                data-card-tags='{{ card.tags|json_encode|default:"[]" }}'
+                {% if user.profile.tester and not card.group.source_fingerprint %}data-builder-url="{% url 'card-builder' card.id %}"{% endif %}>
         Edit
         </button>
         <button type="button"
