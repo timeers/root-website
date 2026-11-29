@@ -41,22 +41,25 @@ BAR_TEXT = {'ambush': 'Ambush!', 'dominance': 'Dominance'}
 # ---- Tune these: the crafting-cost icons ----
 # Icons on the bottom-left board: one size for every icon, as a fraction of the
 # board's width.
-SIDE_COST_ICON = 0.48
+SIDE_COST_ICON = 0.65
 # Where they sit, by how many there are (index 0 = one cost ... 3 = four costs):
 # (centre x, centre y) as fractions of the board's width and height, in cost
 # order. Only the stagger changes with the count. The preview reads these too.
 SIDE_COST_STAGGER = [
-    [(0.50, 0.50)],
-    [(0.62, 0.30), (0.38, 0.70)],
-    [(0.64, 0.20), (0.36, 0.50), (0.64, 0.80)],
-    [(0.32, 0.17), (0.68, 0.39), (0.32, 0.61), (0.68, 0.83)],
+    [(0.49, 0.49)],
+    [(0.62, 0.26), (0.33, 0.70)],
+    [(0.64, 0.28), (0.64, 0.72), (0.36, 0.50)],
+    [(0.36, 0.50), (0.50, 0.28), (0.50, 0.72), (0.64, 0.50)],
 ]
 # Icons on the top-right board: inset from its ends (fraction of its width) and
 # their size (fraction of its height).
-TOP_COST_PAD = 0.06
-TOP_COST_ICON = 0.72
+TOP_COST_PAD = 0.02
+TOP_COST_ICON = 1.0
+# Moves the top board's icons down from its centre, as a fraction of the board's
+# height: 0 keeps them centred, negative moves them up.
+TOP_COST_DY = -0.02
 # Suits without a bottom board of their own borrow one.
-SIDE_BOARD_SUIT = {'frog': 'rabbit'}
+SIDE_BOARD_SUIT = {'frog': 'bird'}
 
 # Where everything goes, as fractions of the card (x of its width, y of its
 # height) or points (text sizes). Artwork is drawn at its own size (the SVGs are
@@ -64,12 +67,15 @@ SIDE_BOARD_SUIT = {'frog': 'rabbit'}
 # height) are only for placeholders while a piece's art is missing.
 LAYOUT = {
     'bar': {'h': 0.113},
+    # The thin line just under the top bar: its thickness in points, its colour,
+    # and a gap between it and the bar (points; 0 = touching).
+    'bar_line': {'width': 0.8, 'color': '#ffffff', 'gap': 0.0},
     'circle': {'cx': 0.147, 'cy': 0.105, 'r': 0.103},
     'bar_text': {'right': 0.95, 'baseline': 0.083, 'size': 17},
     # Anchored by its top-right corner.
     'top_cost': {'right': 0.95, 'top': 0.035, 'fallback_h': 0.058, 'fallback_slot': 0.08},
     # Anchored by its bottom-left corner.
-    'side_cost': {'left': 0.04, 'bottom': 0.972, 'fallback': (0.155, 0.163)},
+    'side_cost': {'left': 0.045, 'bottom': 0.95, 'fallback': (0.155, 0.163)},
     # Text boxes: anchored by their bottom-right (craftable) or bottom-centre
     # (ambush); padding as fractions of the box.
     'box': {'right': 0.958, 'bottom': 0.972, 'pad_x': 0.06, 'pad_y': 0.1, 'fallback': (0.74, 0.2)},
@@ -78,7 +84,10 @@ LAYOUT = {
     # `top`; the win-condition text goes in `text` (x, y, w, h) either way.
     'dominance_box': {'cx': 0.5, 'top': 0.6, 'fallback': (0.73, 0.227)},
     'dominance_text': {'x': 0.18, 'y': 0.62, 'w': 0.64, 'h': 0.185},
-    'title': {'size': 15, 'min': 8, 'gap': 0.008},
+    # Box titles: largest and smallest size (points), the gap below (fraction of
+    # the card's height), and extra space between letters as a fraction of the
+    # font size (0 = the font's own spacing; 0.03 spreads it a little).
+    'title': {'size': 12, 'min': 8, 'gap': 0.005, 'spacing': 0.042},
     'text': {'size': 9.5, 'min': 6},
     # Rewards row: icons, a comma between rewards (its size and its gap each side
     # as fractions of the icon), then the instruction.
@@ -289,14 +298,23 @@ def _img(items, key, name, x, y, w, h):
     return False
 
 
-def _line_x(text, style, size, x, anchor):
-    width = card_text.unit_width(text, style) * size
+def _line_width(text, style, size, spacing=0.0):
+    """A line's width: its glyphs, plus `spacing` points between letters."""
+    return card_text.unit_width(text, style) * size + max(len(text) - 1, 0) * spacing
+
+
+def _line_x(text, style, size, x, anchor, spacing=0.0):
+    width = _line_width(text, style, size, spacing)
     return x - width if anchor == 'end' else x - width / 2 if anchor == 'middle' else x
 
 
-def _text(items, key, text, style, size, x, baseline, fill=INK, anchor='start'):
-    items.append({'t': 'text', 'k': key, 'text': text, 'style': style, 'size': size,
-                  'x': _line_x(text, style, size, x, anchor), 'y': baseline, 'fill': fill})
+def _text(items, key, text, style, size, x, baseline, fill=INK, anchor='start', spacing=0.0):
+    """One line of text. `spacing` adds points between letters (letter spacing)."""
+    item = {'t': 'text', 'k': key, 'text': text, 'style': style, 'size': size,
+            'x': _line_x(text, style, size, x, anchor, spacing), 'y': baseline, 'fill': fill}
+    if spacing:
+        item['spacing'] = spacing
+    items.append(item)
 
 
 def _cost_icon(items, key, cost, x, y, size):
@@ -363,6 +381,10 @@ def _bar(items, deck, W, H):
     L = LAYOUT
     items.append({'t': 'rect', 'k': 'bar', 'x': 0, 'y': 0, 'w': W, 'h': L['bar']['h'] * H, 'fill': deck['bar_color']})
     _img_stretch(items, 'bar-texture', 'bar_texture', 0, 0, W, L['bar']['h'] * H)
+    line = L['bar_line']
+    if line['width'] > 0:
+        items.append({'t': 'rect', 'k': 'bar-line', 'x': 0, 'y': L['bar']['h'] * H + line['gap'],
+                      'w': W, 'h': line['width'], 'fill': line['color']})
 
 
 def _suit_circle(items, deck, W, H):
@@ -379,8 +401,10 @@ def _bar_text(items, deck, W, H):
 
 
 def _title_size(title, max_w):
+    """The title's size: the largest that fits max_w, letter spacing included
+    (it scales with the size, so the width is still linear in it)."""
     t = LAYOUT['title']
-    unit = card_text.unit_width(title, 'lum')
+    unit = card_text.unit_width(title, 'lum') + max(len(title) - 1, 0) * t['spacing']
     return t['size'] if unit <= 0 else max(t['min'], min(t['size'], max_w / unit))
 
 
@@ -427,6 +451,7 @@ def _fixed_box(items, W, H, spec, style, title, body):
     y = iy + max(ih - content_h, 0) / 2
     if title:
         _text(items, 'title', title, 'lum', title_size, x0 + bw / 2, y + card_text.ASCENT * title_size,
+              spacing=L['title']['spacing'] * title_size,
               anchor='middle')
         y += title_size + gap
     if laid and laid['lines']:
@@ -472,7 +497,7 @@ def _costs(items, deck, W, H):
     inner_x, inner_w = x + TOP_COST_PAD * w, w * (1 - 2 * TOP_COST_PAD)
     for i, c in enumerate(cost):
         cx = inner_x + inner_w * (i + 0.5) / n
-        _cost_icon(items, f'top-cost-{i}', c, cx - icon / 2, y + (h - icon) / 2, icon)
+        _cost_icon(items, f'top-cost-{i}', c, cx - icon / 2, y + (h - icon) / 2 + TOP_COST_DY * h, icon)
 
     s = LAYOUT['side_cost']
     suit = SIDE_BOARD_SUIT.get(deck['suit'], deck['suit'])
@@ -581,7 +606,7 @@ def render(c, design, images, W, H, dpi):
         elif t == 'text':
             c.setFillColor(HexColor(item['fill']))
             c.setFont(card_text.FACES[item['style']], item['size'])
-            c.drawString(item['x'], H - item['y'], item['text'])
+            c.drawString(item['x'], H - item['y'], item['text'], charSpace=item.get('spacing', 0))
         elif t == 'para':
             clip = item.get('clip')
             if clip:   # text too long for its box: trimmed to it

@@ -914,6 +914,11 @@
   $('cb-deck-title').addEventListener('input', deckChange((d, evt) => { d.title = evt.target.value; }));
   $('cb-deck-instruction').addEventListener('input', deckChange((d, evt) => { d.craft.instruction = evt.target.value; }));
   $('cb-deck-text').addEventListener('input', deckChange((d, evt) => { d.text = evt.target.value; }));
+  const DESCRIPTION_EXAMPLES = {
+    craftable: 'What the card does, e.g. "Place two warriors in a clearing with your pieces. Discard this."',
+    ambush: 'e.g. "In battle in a matching clearing, you may spend this to ambush: As defender, deal two hits immediately."',
+    dominance: 'e.g. "You win the game if you rule three mouse clearings at the start of your Birdsong."',
+  };
   const REWARD_DEFAULTS = { item: { kind: 'item', item: 'sword' }, vp: { kind: 'vp', value: 1 },
                             card: { kind: 'card' }, image: { kind: 'image', image: null } };
   document.querySelectorAll('.cb-reward').forEach(row => {
@@ -957,6 +962,9 @@
     const show = { craftable, item, description: !item };
     document.querySelectorAll('[data-deck-show]').forEach(g => { g.hidden = !show[g.dataset.deckShow]; });
     $('cb-deck-text-label').textContent = d.kind === 'dominance' ? 'Win condition' : 'Description';
+    // An example of what goes here, shown while it's empty (forge_richtext.css).
+    const editor = document.querySelector('[data-deck-show="description"] .forge-rich-text-editor');
+    if (editor) editor.dataset.placeholder = DESCRIPTION_EXAMPLES[d.kind] || DESCRIPTION_EXAMPLES.craftable;
     $('cb-deck-text-overflow').hidden = !deckOverflow;
     setValue($('cb-deck-title'), d.title);
     setValue($('cb-deck-instruction'), d.craft.instruction);

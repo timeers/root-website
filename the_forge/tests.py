@@ -2579,6 +2579,21 @@ class ForgeCardBuilderTests(_ForgeCardBuilderBase):
         self.assertEqual(self._save(cb.default_design(title='No')).status_code, 403)
         self.assertEqual(self._upload().status_code, 403)
 
+    def test_deck_page_builder_buttons_are_for_testers(self):
+        page = reverse('forge-deckgroup-detail', args=[self.group.pk])
+        entry_points = (reverse('forge-card-builder-new', args=[self.group.pk]),  # New card in builder
+                        reverse('forge-card-builder', args=[self.card.pk]),       # a card's builder link
+                        'id="edit-card-builder"')                                 # Open in the Card Builder
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertContains(response, entry)
+        Profile.objects.filter(pk=self.designer.pk).update(tester=False)
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertNotContains(response, entry)
+
     def test_new_card_opens_in_the_builder(self):
         response = self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
         card = self.group.cards.exclude(pk=self.card.pk).get()

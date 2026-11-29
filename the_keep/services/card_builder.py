@@ -510,6 +510,7 @@ def deck_config():
         'reward_slots': card_deck.REWARD_SLOTS,
         'side_cost_icon': card_deck.SIDE_COST_ICON, 'side_cost_stagger': card_deck.SIDE_COST_STAGGER,
         'top_cost_pad': card_deck.TOP_COST_PAD, 'top_cost_icon': card_deck.TOP_COST_ICON,
+        'top_cost_dy': card_deck.TOP_COST_DY,
         'side_board_suit': card_deck.SIDE_BOARD_SUIT,
         # The Forge rich-text editor's buttons the description offers.
         'rich_buttons': ['bold', 'italic', 'bolditalic'],

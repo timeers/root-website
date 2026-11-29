@@ -442,7 +442,7 @@ class TTSForgeDetailView(TTSLoaderView):
 # The repo file is the single source. These endpoints serve it with its version
 # and BASE_URL filled in, and wrap it in a ready-made object; objects built that
 # way update themselves on load (see checkForUpdate in the script). Unlisted:
-# nothing on the site links here yet.
+# only the testers' Beta Features page links here (the_gatehouse/beta_features.py).
 
 _LOADER_VERSION_LINE = re.compile(r'^LOADER_VERSION = "[^"]*"$', re.MULTILINE)
 _LOADER_BASE_URL_LINE = re.compile(r'^BASE_URL = "[^"]*"$', re.MULTILINE)

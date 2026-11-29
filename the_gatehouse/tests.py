@@ -4302,3 +4302,120 @@ class DiscordDisplayNameTests(TestCase):
         for value in (None, '', '   ', '🦊', '👨‍👩‍👧', '❤️'):
             self.assertIsNone(clean_display_name(value), repr(value))
         self.assertEqual(clean_display_name(' Fox 🦊 '), 'Fox')
+
+
+class BetaFeaturesPageTests(_NoLoginSignalMixin, TestCase):
+    """/beta/: the features in beta, for testers who accepted the agreement."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username='betatester', password='pw')
+        self.profile = self.user.profile
+        self.profile.group = Profile.GroupChoices.PLAYER
+        self.profile.player_onboard = True
+        self.profile.save(update_fields=['group', 'player_onboard'])
+        self.client.force_login(self.user)
+
+    def _set(self, **fields):
+        for name, value in fields.items():
+            setattr(self.profile, name, value)
+        self.profile.save(update_fields=list(fields))
+
+    def test_a_non_tester_is_refused(self):
+        self.assertEqual(self.client.get(reverse('beta-features')).status_code, 403)
+
+    def test_a_tester_who_hasnt_accepted_is_sent_to_the_agreement(self):
+        self._set(tester=True)
+        response = self.client.get(reverse('beta-features'))
+        self.assertRedirects(response, f"{reverse('onboard-user', args=['tester'])}?next=/beta/",
+                             fetch_redirect_response=False)
+
+    def test_an_onboarded_tester_sees_every_feature(self):
+        from the_gatehouse.beta_features import BETA_FEATURES
+        self._set(tester=True, tester_onboard=True)
+        response = self.client.get(reverse('beta-features'))
+        self.assertEqual(response.status_code, 200)
+        for feature in BETA_FEATURES:
+            self.assertContains(response, feature.title)
+            if feature.url_name:
+                self.assertContains(response, f'href="{reverse(feature.url_name)}"')
+        # The menu link, on this page as on every other for a tester
+        self.assertContains(response, f'href="{reverse("beta-features")}"')
+
+    def test_the_menu_link_is_for_testers_only(self):
+        response = self.client.get(reverse('user-settings'))
+        self.assertNotContains(response, f'href="{reverse("beta-features")}"')
+
+    def test_every_entry_is_well_formed(self):
+        from the_gatehouse.beta_features import AREAS, BETA_FEATURES, STAGES
+        keys = [f.key for f in BETA_FEATURES]
+        self.assertEqual(len(keys), len(set(keys)), "BETA_FEATURES keys must be unique")
+        for feature in BETA_FEATURES:
+            with self.subTest(feature=feature.key):
+                self.assertIn(feature.area, AREAS)
+                self.assertIn(feature.stage, STAGES)
+                if feature.url_name:
+                    reverse(feature.url_name)      # a renamed URL fails here, not on the page
+                else:
+                    self.assertTrue(feature.where, "an entry with no page says where to find it")
+
+
+class BetaRegistryTests(TestCase):
+    """Every beta gate belongs to a BETA_FEATURES entry, and every entry's
+    gates still exist -- so a feature can't ship to testers without being on
+    the Beta Features page, or go public and stay on it."""
+
+    REGISTRY = 'the_gatehouse/beta_features.py'
+    # The page's own view and menu link are gated, but aren't a feature
+    OWN_URLS = {'beta-features'}
+    OWN_TEMPLATES = {'includes/_user_menu_items.html'}
+
+    def _check(self, gated, claimed, kind, field):
+        missing, stale = sorted(gated - claimed), sorted(claimed - gated)
+        problems = [f"{name} is a beta {kind} but no feature claims it: add it to a feature's "
+                    f"`{field}` in {self.REGISTRY}." for name in missing]
+        problems += [f"{name} is in BETA_FEATURES `{field}` but is no longer a beta {kind}: "
+                     f"if it went public, remove it (or the whole entry) from {self.REGISTRY}."
+                     for name in stale]
+        self.assertFalse(problems, "\n" + "\n".join(problems))
+
+    def _claimed(self, field):
+        from the_gatehouse.beta_features import BETA_FEATURES
+        return {name for feature in BETA_FEATURES for name in getattr(feature, field)}
+
+    def test_tester_gated_urls_are_all_claimed(self):
+        from django.urls import get_resolver
+        from django.urls.resolvers import URLResolver
+
+        def patterns(resolver_patterns):
+            for pattern in resolver_patterns:
+                if isinstance(pattern, URLResolver):
+                    yield from patterns(pattern.url_patterns)
+                else:
+                    yield pattern
+
+        def gated(callback):
+            view_class = getattr(callback, 'view_class', None)
+            return (getattr(callback, 'beta_gated', False)
+                    or getattr(getattr(view_class, 'dispatch', None), 'beta_gated', False))
+
+        names = {p.name for p in patterns(get_resolver().url_patterns) if p.name and gated(p.callback)}
+        self._check(names - self.OWN_URLS, self._claimed('url_names'), 'URL', 'url_names')
+
+    def test_beta_bot_commands_are_all_claimed(self):
+        from the_databot.services.discord_commands import BETA_COMMAND_VARIANTS
+        self._check(set(BETA_COMMAND_VARIANTS), self._claimed('commands'), 'bot command', 'commands')
+
+    def test_tester_template_blocks_are_all_claimed(self):
+        import re
+        from pathlib import Path
+        from django.conf import settings
+
+        tester_check = re.compile(r'\bprofile\.tester\b')
+        found = set()
+        for path in Path(settings.BASE_DIR).glob('*/templates/**/*.html'):
+            if tester_check.search(path.read_text(encoding='utf-8', errors='ignore')):
+                # As a template name: the part after templates/
+                parts = path.parts
+                found.add('/'.join(parts[parts.index('templates') + 1:]))
+        self._check(found - self.OWN_TEMPLATES, self._claimed('templates'), 'template', 'templates')

@@ -63,7 +63,7 @@ urlpatterns = [
     path('api/tts/catalog/', TTSCatalogView.as_view(), name='api-tts-catalog'),
     path('api/tts/keep/<slug:slug>/', TTSKeepDetailView.as_view(), name='api-tts-keep-detail'),
     path('api/tts/forge/<int:pk>/', TTSForgeDetailView.as_view(), name='api-tts-forge-detail'),
-    # TTS Library object, served from tts/loader.lua (unlisted)
+    # TTS Library object, served from tts/loader.lua (unlisted; linked from the testers' Beta Features page)
     path('api/tts/loader/version/', TTSLoaderVersionView.as_view(), name='api-tts-loader-version'),
     path('api/tts/loader.lua', TTSLoaderScriptView.as_view(), name='api-tts-loader-script'),
     path('api/tts/loader/object.json', TTSLoaderObjectView.as_view(), name='api-tts-loader-object'),

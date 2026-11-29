@@ -3469,6 +3469,24 @@ class KeepCardBuilderTests(TestCase):
         self.card.refresh_from_db()
         self.assertEqual(self.card.design_fingerprint, '')
 
+    def test_deck_editor_builder_buttons_are_for_testers(self):
+        from the_gatehouse.models import Language
+        self.group.language = Language.objects.get(code='en')
+        self.group.save()
+        page = reverse('edit-deckgroup', args=[self.post.slug, 'en', self.group.slug])
+        entry_points = (reverse('card-builder-new', args=[self.group.pk]),       # New card in builder
+                        reverse('card-builder', args=[self.card.pk]),            # a card's builder link
+                        'id="edit-card-builder"')                                # Open in the Card Builder
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertContains(response, entry)
+        Profile.objects.filter(user=self.user).update(tester=False)
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertNotContains(response, entry)
+
     def test_builder_buttons_are_for_testers(self):
         context = {'card': self.card, 'is_edit': True, 'user': self.user}
         self.user.profile.refresh_from_db()
@@ -3560,7 +3578,7 @@ class CardDeckTests(TestCase):
                 self.assertEqual(top['src'], f'plank/top/{n}')
                 self.assertEqual((top['w'], top['h']), cdeck._asset_dims(f'plank/top/{n}'))   # drawn at its own size
         self.assertEqual(self._pieces(self._craftable(suit='bird'))['side-plank']['src'], 'plank/side/bird')
-        self.assertEqual(self._pieces(self._craftable(suit='frog'))['side-plank']['src'], 'plank/side/rabbit')
+        self.assertEqual(self._pieces(self._craftable(suit='frog'))['side-plank']['src'], 'plank/side/bird')
         box = self._pieces(self._craftable(text='Rules.'))['box']
         self.assertEqual((box['src'], box['w'], box['h']), ('box/stone',) + cdeck._asset_dims('box/stone'))
 

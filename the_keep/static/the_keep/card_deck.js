@@ -41,12 +41,18 @@
       if (A[name]) items.push({ t: 'img', k: key, src: name, x, y, w, h });
       else items.push({ t: 'rect', k: key, x, y, w, h, r, fill, stroke, sw });
     };
-    const lineX = (text, style, sz, x, anchor) => {
-      const width = T().unitWidth(text, style) * sz;
+    // card_deck._line_width: glyphs plus `spacing` points between letters.
+    const lineWidth = (text, style, sz, spacing = 0) =>
+      T().unitWidth(text, style) * sz + Math.max(text.length - 1, 0) * spacing;
+    const lineX = (text, style, sz, x, anchor, spacing = 0) => {
+      const width = lineWidth(text, style, sz, spacing);
       return anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
     };
-    const text = (key, str, style, sz, x, baseline, anchor = 'start', fill = cfg.ink) => {
-      items.push({ t: 'text', k: key, text: str, style, size: sz, x: lineX(str, style, sz, x, anchor), y: baseline, fill });
+    const text = (key, str, style, sz, x, baseline, anchor = 'start', fill = cfg.ink, spacing = 0) => {
+      const item = { t: 'text', k: key, text: str, style, size: sz,
+                     x: lineX(str, style, sz, x, anchor, spacing), y: baseline, fill };
+      if (spacing) item.spacing = spacing;
+      items.push(item);
     };
     const para = (key, laid, x, top, w, clip, align = 'center') => {
       const item = { t: 'para', k: key, laid, x, top, w, fill: cfg.ink, align };
@@ -62,6 +68,10 @@
     const bar = () => {
       items.push({ t: 'rect', k: 'bar', x: 0, y: 0, w: W, h: L.bar.h * H, fill: deck.bar_color });
       imgStretch('bar-texture', 'bar_texture', 0, 0, W, L.bar.h * H);
+      const line = L.bar_line;   // the thin line under the bar
+      if (line.width > 0) {
+        items.push({ t: 'rect', k: 'bar-line', x: 0, y: L.bar.h * H + line.gap, w: W, h: line.width, fill: line.color });
+      }
     };
     const suitCircle = () => {
       const c = L.circle, r = c.r * W;
@@ -72,7 +82,7 @@
       if (str) text('bar-text', str, 'lum', L.bar_text.size, L.bar_text.right * W, L.bar_text.baseline * H, 'end');
     };
     const titleSize = (title, maxW) => {
-      const unit = T().unitWidth(title, 'lum');
+      const unit = T().unitWidth(title, 'lum') + Math.max(title.length - 1, 0) * L.title.spacing;
       return unit <= 0 ? L.title.size : Math.max(L.title.min, Math.min(L.title.size, maxW / unit));
     };
     const reward = (key, kind, src, x, y, sz) => {
@@ -129,7 +139,8 @@
       let y = iy + Math.max(ih - contentH, 0) / 2;
       const clip = [x0, y0, bw, bh];
       if (title) {
-        text('title', title, 'lum', tSize, x0 + bw / 2, y + T().ASCENT * tSize, 'middle');
+        text('title', title, 'lum', tSize, x0 + bw / 2, y + T().ASCENT * tSize, 'middle', cfg.ink,
+             L.title.spacing * tSize);
         y += tSize + gap;
       }
       if (laid && laid.lines.length) {
@@ -174,7 +185,7 @@
       const innerX = x + cfg.top_cost_pad * w, innerW = w * (1 - 2 * cfg.top_cost_pad);
       cost.forEach((c, i) => {
         const cx = innerX + innerW * (i + 0.5) / n;
-        costIcon(`top-cost-${i}`, c, cx - icon / 2, y + (h - icon) / 2, icon);
+        costIcon(`top-cost-${i}`, c, cx - icon / 2, y + (h - icon) / 2 + cfg.top_cost_dy * h, icon);
       });
       const s = L.side_cost;
       const suit = cfg.side_board_suit[deck.suit] || deck.suit;
@@ -280,7 +291,7 @@
         } else if (item.t === 'text') {
           n = this.node(item, 'text');
           Renderer.set(n, { x: item.x, y: item.y, 'font-size': item.size, fill: item.fill,
-                            'font-family': T().FACES[item.style] });
+                            'font-family': T().FACES[item.style], 'letter-spacing': item.spacing || null });
           if (n.textContent !== item.text) n.textContent = item.text;
         } else if (item.t === 'para') {
           n = this.node(item, 'text');

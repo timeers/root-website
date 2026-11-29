@@ -3163,7 +3163,7 @@ SUIT_HEX = {
     "Rabbit": "#FFE400",
     "Mouse": "#F78B57",
     "Bird": "#44C3BC",
-    "Frog": "#27AE60",
+    "Frog": "#6ba03b",
     "Dominance": "#808080",
 }
 

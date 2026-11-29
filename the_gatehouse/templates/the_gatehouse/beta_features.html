@@ -1,0 +1,117 @@
+{% extends 'the_keep/base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'Beta Features' %} | {% endblock %}
+
+{% block content %}
+{% comment %}
+  The features in beta (the_gatehouse/beta_features.py, BETA_FEATURES), for
+  testers. Filter chips hide cards by area; without JS every card shows.
+{% endcomment %}
+<div class="beta-lab py-4">
+
+  <!-- Hero -->
+  <div class="discord-hero discord-hero-row beta-hero mb-4"
+       style="--hero-from: #6d3fd1; --hero-to: #e0902f; --hero-glow: rgba(160, 90, 160, 0.3);">
+    <div class="discord-hero-icon"><i class="bi bi-cone-striped"></i></div>
+    <div class="flex-grow-1">
+      <h1 class="discord-hero-title root-title">{% trans 'Beta Features' %}</h1>
+      <p class="discord-hero-tagline">
+        {% trans "These are the features currently in development for the site. Some of these features might be a little rougher than others and some might never come to fuition. Try them out, break them, and tell us what you find." %}
+      </p>
+    </div>
+    <div class="beta-hero-side">
+      <div class="beta-hero-count">
+        <span class="beta-hero-count-number">{{ features|length }}</span>
+        <span class="beta-hero-count-label">
+          {% blocktrans count counter=features|length %}feature in testing{% plural %}features in testing{% endblocktrans %}
+        </span>
+      </div>
+      <a href="{% url 'general-feedback' %}" class="beta-hero-feedback">
+        <i class="bi bi-chat-dots me-1"></i>{% trans 'Send feedback' %}
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter by area -->
+  {% if areas|length > 1 %}
+  <div class="beta-filters mb-3" role="group" aria-label="{% trans 'Filter by area' %}">
+    <button type="button" class="beta-chip" data-filter="all" aria-pressed="true">
+      <i class="bi bi-grid-3x3-gap me-1"></i>{% trans 'All' %}
+    </button>
+    {% for area in areas %}
+    <button type="button" class="beta-chip" data-filter="{{ area.key }}" data-area="{{ area.key }}" aria-pressed="false">
+      {% include "the_gatehouse/partials/beta_area_icon.html" with area=area %}{{ area.label }}
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Features -->
+  <div class="beta-grid">
+    {% for feature in features %}
+    <article class="beta-card{% if feature.featured %} beta-card-featured{% endif %}" id="{{ feature.key }}"
+             data-area="{{ feature.area }}" style="--beta-delay: {{ forloop.counter0 }};">
+      <div class="beta-card-top">
+        <div class="beta-card-icon"><i class="bi bi-{{ feature.icon }}"></i></div>
+        <div class="beta-card-tags">
+          <span class="beta-area">{% include "the_gatehouse/partials/beta_area_icon.html" with area=feature.area_info %}{{ feature.area_info.label }}</span>
+          <span class="beta-stage beta-stage-{{ feature.stage }}"><span class="beta-stage-dot" aria-hidden="true"></span>{{ feature.stage_info.label }}</span>
+        </div>
+      </div>
+
+      <h2 class="beta-card-title">{{ feature.title }}</h2>
+      <p class="beta-card-summary">{{ feature.summary }}</p>
+
+      {% if feature.try_this %}
+      <div class="beta-try">
+        <div class="beta-try-label">{% trans 'Things to try' %}</div>
+        <ul class="beta-try-list">
+          {% for item in feature.try_this %}
+          <li><i class="bi bi-check2-circle" aria-hidden="true"></i><span>{{ item }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
+      <div class="beta-card-footer">
+        {% if feature.url %}
+        <a href="{{ feature.url }}" class="beta-open">
+          {{ feature.link_label }}<i class="bi bi-arrow-right ms-2" aria-hidden="true"></i>
+        </a>
+        {% elif feature.where %}
+        <p class="beta-where"><i class="bi bi-signpost-2 me-2" aria-hidden="true"></i>{{ feature.where }}</p>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+
+  <!-- Feedback -->
+  <div class="beta-band mt-4">
+    <div class="beta-band-icon"><i class="bi bi-bug"></i></div>
+    <div class="flex-grow-1">
+      <h2 class="beta-band-title">{% trans 'Found a bug or have an idea?' %}</h2>
+      <p class="beta-band-text mb-0">
+        {% trans 'Beta features can change or break between updates. Your reports help make them better.' %}
+      </p>
+    </div>
+    <a href="{% url 'general-feedback' %}" class="beta-open">{% trans 'Send feedback' %}<i class="bi bi-arrow-right ms-2" aria-hidden="true"></i></a>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const chips = document.querySelectorAll('.beta-chip');
+    const cards = document.querySelectorAll('.beta-card');
+    chips.forEach((chip) => chip.addEventListener('click', () => {
+      const filter = chip.dataset.filter;
+      chips.forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+      cards.forEach((card) => { card.hidden = filter !== 'all' && card.dataset.area !== filter; });
+    }));
+  })();
+</script>
+{% endblock %}

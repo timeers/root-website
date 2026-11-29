@@ -150,7 +150,7 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 | `suit/{fox,rabbit,mouse,bird,frog}` | the suit circle, top left | `images/tags/*_Tag.png` |
 | `cost/{mouse,fox,rabbit,frog,wild}` | crafting-cost icons | `pdf/inline/*_craft.png`, Frog tag, a "?" tile |
 | `plank/top/{1,2,3,4}` | the top-right cost board for that many costs | a drawn wooden rect |
-| `plank/side/{fox,mouse,rabbit,bird}` | the bottom-left cost board, by suit (frog uses rabbit's: `SIDE_BOARD_SUIT`) | a drawn wooden rect |
+| `plank/side/{fox,mouse,rabbit,bird}` | the bottom-left cost board, by suit (frog uses bird's: `SIDE_BOARD_SUIT`) | a drawn wooden rect |
 | `box/parchment`, `box/stone`, `box/ambush` | text boxes (fixed size; text shrinks to fit, and is trimmed with a warning in the editor if it still doesn't) | ambush: the parchment; else drawn rects |
 | `bar_texture` | optional texture over the top bar's colour | none |
 | `reward/item/{sword,boot,crossbow,hammer,tea,coin,torch,bag}` | item rewards | `pdf/inline/item_*.png` |
