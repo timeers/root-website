@@ -53,24 +53,18 @@
                   hint: 'A colour or an image to fill the card behind everything else.' },
     content: { name: 'Title & Art', short: 'Title', heading: 'Title & Art',
                hint: 'Name the card and add art. Drag them on the card to place them.' },
-    card: { name: 'Card', heading: 'Suit and kind',
-            hint: "The card's suit, what kind of card it is, and the colour of its top bar." },
+    card: { name: 'Card', heading: 'Suit and type',
+            hint: "The card's suit (or your own, with its own colour) and whether it's an instant or persistent card." },
     text: { name: 'Text', heading: 'Text',
             hint: "What the card says. Long text shrinks to fit its box." },
     review: { name: 'Review', heading: 'Review and save',
               hint: "Save to render the card's image. You can come back and change it any time." },
   };
   const formatInfo = (key) => config.formats.find(f => f.key === key);
-  // A format's steps: its own list, or (Deck) the list for the card's kind.
-  function formatSteps(key) {
-    const f = formatInfo(key) || {};
-    if (f.steps_by_kind) return f.steps_by_kind[(design.deck || {}).kind] || Object.values(f.steps_by_kind)[0];
-    return f.steps || [];
-  }
+  const formatSteps = (key) => (formatInfo(key) || {}).steps || [];
   // Room on the track for the longest format's steps, so it doesn't jump when
   // a format's steps fill it in.
-  const MAX_SLOTS = 1 + Math.max(1, ...config.formats.map(f =>
-    Math.max((f.steps || []).length, ...Object.values(f.steps_by_kind || {}).map(l => l.length))));
+  const MAX_SLOTS = 1 + Math.max(1, ...config.formats.map(f => (f.steps || []).length));
   let chosenFormat = config.locked_format || design.format || null;   // picked on the Format step
   let STEPS = [];
   function stepList() {
@@ -341,13 +335,11 @@
     if (isDeck()) {
       const d = design.deck;
       const suit = config.deck.suits.find(x => x.key === d.suit);
-      const kind = config.deck.kinds.find(x => x.key === d.kind);
-      rows = [['Format', 'Deck'], ['Suit', suit ? suit.label : d.suit], ['Kind', kind ? kind.label : d.kind]];
-      if (d.kind === 'craftable') {
-        rows.push(['Title', d.title || 'None'], ['Type', d.craft.type[0].toUpperCase() + d.craft.type.slice(1)],
-                  ['Cost', d.craft.cost.length ? d.craft.cost.join(', ') : 'None']);
-      }
-      if (d.kind !== 'dominance') rows.push(['Art', images[design.background.image] ? 'Yes' : 'None']);
+      rows = [['Format', 'Deck'], ['Suit', suit ? suit.label : 'Custom'],
+              ['Type', d.type[0].toUpperCase() + d.type.slice(1)], ['Title', d.title || 'None'],
+              ['Cost', d.cost.length ? d.cost.join(', ') : 'None (title in the top bar)'],
+              ['Box', d.body === 'reward' ? 'Reward' : 'Effect'],
+              ['Art', images[design.background.image] ? 'Yes' : 'None']];
     }
     const dl = $('cb-summary');
     dl.textContent = '';
@@ -669,30 +661,25 @@
   makeSwatches($('cb-title-swatches'), config.swatches.title, $('cb-title-color'),
                (color) => onTitle((t) => { t.color = color; })());
 
-  // The two image slots: 'background', or the art element's id.
-  // A Deck card's custom-image rewards are slots too: 'reward-1', 'reward-2'.
-  const rewardIndex = (slot) => (isDeck() ? config.deck.reward_slots.indexOf(slot) : -1);
+  // Image slots: 'background', the art element's id, and a Deck card's custom
+  // suit image ('suit') and image rewards ('reward': each upload adds one).
   function slotKey(slot) {
     if (slot === 'background') return design.background.image;
-    const r = rewardIndex(slot);
-    if (r >= 0) {
-      const reward = design.deck.craft.rewards[r];
-      return reward && reward.kind === 'image' ? reward.image : null;
-    }
+    if (slot === 'suit') return isDeck() ? design.deck.custom.image : null;
     const e = element(slot);
     return e ? e.image : null;
   }
+  // Puts an image in a slot (the server has already committed the same).
   function setSlot(slot, key) {
-    const old = slotKey(slot);
-    if (old && old !== key) delete images[old];   // the server deleted it
-    const r = rewardIndex(slot);
     if (slot === 'background') {
       design.background.image = key;
       design.background.offset = 0.5;   // a new image starts centred
-    } else if (r >= 0) {
-      const rewards = design.deck.craft.rewards;
-      while (rewards.length <= r) rewards.push({ kind: 'image', image: null });
-      rewards[r] = { kind: 'image', image: key };
+    } else if (slot === 'suit') {
+      if (!isDeck()) return;
+      design.deck.custom.image = key;
+      if (key) design.deck.suit = 'custom';
+    } else if (slot === 'reward') {
+      if (isDeck() && key) design.deck.rewards.push({ kind: 'image', image: key });
     } else {
       const e = element(slot);
       if (!e) return;
@@ -701,11 +688,12 @@
     }
   }
   function wireSlot(el, slot) {
-    el.querySelector('.cb-slot-upload').addEventListener('click', () => {
-      uploadTarget = slot();
-      $('cb-file').click();
-    });
+    el.querySelector('.cb-slot-upload').addEventListener('click', () => pickFile(slot()));
     el.querySelector('.cb-slot-remove').addEventListener('click', () => removeImage(slot()));
+  }
+  function pickFile(target) {
+    uploadTarget = target;
+    $('cb-file').click();
   }
   wireSlot($('cb-bg-slot'), () => 'background');
   wireSlot($('cb-art-slot'), () => artEl() && artEl().id);
@@ -719,6 +707,10 @@
   });
 
   // ── Requests ──────────────────────────────────────────────────────────────
+  // Saves, uploads and removals each commit the whole design on the server
+  // (card_builder_http._commit), so they run one at a time, each sending the
+  // design as it is when its turn comes: an upload in flight can't then be
+  // undone by a save sent with an older design.
   function csrfToken() {
     const input = document.querySelector('.cb-builder input[name=csrfmiddlewaretoken]');
     return input ? input.value : '';
@@ -731,6 +723,40 @@
       .then(resp => resp.json().catch(() => ({ errors: [`The server answered ${resp.status}.`] }))
         .then(data => ({ ok: resp.ok, status: resp.status, data })));
   }
+  let queue = Promise.resolve();
+  function enqueue(task) {
+    const run = queue.then(task, task);
+    queue = run.catch(() => {});
+    return run;
+  }
+  function payloadDesign() {
+    const copy = JSON.parse(JSON.stringify(design));
+    copy.elements.forEach(e => { delete e._fitted; });
+    return copy;
+  }
+  // Send a commit: the design goes as it is now. Edits made while it's away keep
+  // the page marked unsaved.
+  function commit(url, body, isJson) {
+    const changed = dirty;
+    dirty = false;
+    return request(url, body, isJson).then(result => {
+      const { ok, data } = result;
+      if (!ok && !data.saved) dirty = dirty || changed;
+      if (data.front_url) frontUrl = data.front_url;
+      const title = $('cb-page-title');
+      if (title && data.name) title.textContent = data.name;
+      return result;
+    }, (err) => {
+      dirty = dirty || changed;
+      throw err;
+    });
+  }
+  function slotForm(slot) {
+    const form = new FormData();
+    form.append('slot', slot);
+    form.append('design', JSON.stringify(payloadDesign()));
+    return form;
+  }
 
   function uploadFile(file, target) {
     if (!file || !target) return;
@@ -739,39 +765,35 @@
       alertBox('warning', [`Images must be under ${LIMITS.upload_mb} MB.`]);
       return;
     }
-    const form = new FormData();
-    form.append('image', file);
-    form.append('slot', target);
     const panel = document.querySelector('.cb-panel');
     panel.classList.add('cb-uploading');
     alertBox('info', ['Uploading…']);
-    request(config.upload_url, form, false).then(({ ok, data }) => {
-      if (!ok || !data.ok) {
-        alertBox('danger', [data.error || (data.errors || ['The upload failed.'])[0]]);
-        return;
-      }
-      // Saved with the card already (the rest of the design waits for Save).
-      images[data.image.key] = data.image;
-      setSlot(target, data.image.key);
-      if (data.front_url) frontUrl = data.front_url;
-      alertBox(null, []);
-      render();
+    enqueue(() => {
+      const form = slotForm(target);
+      form.append('image', file);
+      return commit(config.upload_url, form, false).then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          alertBox('danger', [data.error || (data.errors || ['The upload failed.'])[0]]);
+          return;
+        }
+        images[data.image.key] = data.image;
+        setSlot(target, data.image.key);
+        alertBox(null, []);
+        render();
+      });
     }).catch(() => alertBox('danger', ["The upload didn't reach the server: check your connection."]))
       .finally(() => panel.classList.remove('cb-uploading'));
   }
   function removeImage(slot) {
     if (!slot || !slotKey(slot)) return;
-    const form = new FormData();
-    form.append('slot', slot);
-    request(config.remove_url, form, false).then(({ ok, data }) => {
+    enqueue(() => commit(config.remove_url, slotForm(slot), false).then(({ ok, data }) => {
       if (!ok || !data.ok) {
         alertBox('danger', [data.error || (data.errors || ['The image could not be removed.'])[0]]);
         return;
       }
       setSlot(slot, null);
-      if (data.front_url) frontUrl = data.front_url;
       render();
-    }).catch(() => alertBox('danger', ["The request didn't reach the server: check your connection."]));
+    })).catch(() => alertBox('danger', ["The request didn't reach the server: check your connection."]));
   }
   $('cb-file').addEventListener('change', (evt) => {
     uploadFile(evt.target.files[0], uploadTarget);
@@ -794,11 +816,6 @@
   });
 
   // ── Saving ────────────────────────────────────────────────────────────────
-  function payloadDesign() {
-    const copy = JSON.parse(JSON.stringify(design));
-    copy.elements.forEach(e => { delete e._fitted; });
-    return copy;
-  }
   const saveBtn = $('cb-save');
   // `quiet`: no "Saved." message (a save made for the user, e.g. locking a format).
   function save(quiet = false) {
@@ -806,12 +823,8 @@
     saving = true;
     saveBtn.disabled = true;
     saveBtn.querySelector('span').textContent = 'Saving…';
-    const body = JSON.stringify({ design: payloadDesign() });
-    const changed = dirty;
-    dirty = false;   // edits made while saving mark it again
-    request(config.save_url, body, true).then(({ data }) => {
+    enqueue(() => commit(config.save_url, JSON.stringify({ design: payloadDesign() }), true).then(({ data }) => {
       if (!data.saved) {
-        dirty = dirty || changed;
         alertBox('danger', data.errors || ['The card could not be saved.']);
         return;
       }
@@ -819,13 +832,9 @@
         alertBox('warning', [data.message]);
         return;
       }
-      frontUrl = data.front_url;
-      const title = $('cb-page-title');
-      if (title && data.name) title.textContent = data.name;
       if (!quiet) alertBox('success', [data.message || 'Saved.']);
       render();
-    }).catch(() => {
-      dirty = dirty || changed;
+    })).catch(() => {
       alertBox('danger', ["The save didn't reach the server: check your connection and try again."]);
     }).finally(() => {
       saving = false;
@@ -844,7 +853,6 @@
   // ── Deck panels (Card and Text steps) ─────────────────────────────────────
   const deckCfg = config.deck;
   const assetUrl = (name) => (deckCfg.assets[name] || {}).url;
-  const suitColor = (key) => (deckCfg.suits.find(x => x.key === key) || {}).color;
   function deckChange(fn) {
     return (evt) => {
       if (!isDeck()) return;
@@ -861,154 +869,232 @@
     img.alt = '';
     return img;
   }
-  // Built once; renderDeckCard / renderDeckText keep them in step with the design.
+  function button(className, title, child) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    if (child) btn.appendChild(child);
+    return btn;
+  }
+
+  // Card step: the five suits, then the custom one (built in the template).
+  const customWrap = document.querySelector('.cb-suit-custom-wrap');
   for (const suit of deckCfg.suits) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'cb-suit';
+    const btn = button('cb-suit', suit.label, iconOrMark(`suit/${suit.key}`, suit.label[0]));
     btn.dataset.suit = suit.key;
-    btn.title = suit.label;
     btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-label', suit.label);
-    btn.appendChild(iconOrMark(`suit/${suit.key}`, suit.label[0]));
-    // The bar follows the suit unless its colour was changed by hand.
-    btn.addEventListener('click', deckChange((d) => {
-      if ((d.bar_color || '').toLowerCase() === suitColor(d.suit)) d.bar_color = suit.color;
-      d.suit = suit.key;
-    }));
-    $('cb-deck-suits').appendChild(btn);
+    btn.addEventListener('click', deckChange((d) => { d.suit = suit.key; }));
+    $('cb-deck-suits').insertBefore(btn, customWrap);
   }
-  for (const kind of deckCfg.kinds) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'cb-toggle-option';
-    btn.dataset.kind = kind.key;
-    btn.setAttribute('role', 'radio');
-    btn.textContent = kind.label;
-    // The kind decides the steps that follow (Dominance has no Art step).
-    btn.addEventListener('click', () => {
-      if (!isDeck() || design.deck.kind === kind.key) return;
-      design.deck.kind = kind.key;
-      dirty = true;
-      rebuildSteps();
-      render();
-    });
-    $('cb-deck-kind').appendChild(btn);
+  // The custom suit's two popovers: its circle (once it has an image) opens the
+  // image one (upload a new image, remove it); its colour dot opens the colour
+  // one (the suit colours, and any colour). One is open at a time.
+  const dot = $('cb-deck-dot'), customBtn = $('cb-deck-custom');
+  const POPS = [{ pop: $('cb-deck-color-pop'), trigger: dot }, { pop: $('cb-deck-image-pop'), trigger: customBtn }];
+  customBtn.setAttribute('aria-controls', 'cb-deck-image-pop');
+  function showPop(which) {
+    for (const p of POPS) {
+      const open = p === which;
+      p.pop.hidden = !open;
+      p.trigger.setAttribute('aria-expanded', open);
+    }
   }
-  makeSwatches($('cb-deck-bar-swatches'), deckCfg.suits.map(x => ({ color: x.color, label: x.label })),
-               $('cb-deck-bar-color'), (color) => deckChange((d) => { d.bar_color = color; })());
-  document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn =>
-    btn.addEventListener('click', deckChange((d) => { d.craft.type = btn.dataset.type; })));
+  const openPop = () => POPS.find(p => !p.pop.hidden);
+  customBtn.addEventListener('click', () => {
+    if (!isDeck()) return;
+    if (!design.deck.custom.image) { pickFile('suit'); return; }
+    const was = openPop();
+    deckChange((d) => { d.suit = 'custom'; })();
+    showPop(was === POPS[1] ? null : POPS[1]);
+  });
+  dot.addEventListener('click', () => showPop(openPop() === POPS[0] ? null : POPS[0]));
+  // Closes on Escape, or a press outside it (never on blur: opening the system
+  // colour picker blurs the page in some browsers).
+  document.addEventListener('keydown', (evt) => {
+    const open = openPop();
+    if (evt.key === 'Escape' && open) { showPop(null); open.trigger.focus(); }
+  });
+  document.addEventListener('pointerdown', (evt) => {
+    const open = openPop();
+    if (open && !open.pop.contains(evt.target) && !open.trigger.contains(evt.target)) showPop(null);
+  });
+  makeSwatches($('cb-deck-color-swatches'), deckCfg.suits.map(x => ({ color: x.color, label: x.label })),
+               $('cb-deck-color'), (color) => deckChange((d) => { d.custom.color = color; })());
+  $('cb-deck-custom-change').addEventListener('click', () => { showPop(null); pickFile('suit'); });
+  $('cb-deck-custom-remove').addEventListener('click', () => { showPop(null); removeImage('suit'); });
+  // Type: the example boxes, in the box art.
+  document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {
+    const url = assetUrl(btn.dataset.type === 'persistent' ? 'box/stone' : 'box/parchment');
+    if (url) btn.style.backgroundImage = `url("${url}")`;
+    btn.addEventListener('click', deckChange((d) => { d.type = btn.dataset.type; }));
+  });
+
+  // Text step.
   for (const cost of deckCfg.costs) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'cb-cost-add';
+    const btn = button('cb-cost-add', `Add ${cost}`, iconOrMark(`cost/${cost}`, '?'));
     btn.dataset.cost = cost;
-    btn.title = `Add ${cost}`;
-    btn.appendChild(iconOrMark(`cost/${cost}`, '?'));
     btn.addEventListener('click', deckChange((d) => {
-      if (d.craft.cost.length < deckCfg.limits.cost) d.craft.cost.push(cost);
+      if (d.cost.length < deckCfg.limits.cost) d.cost.push(cost);
     }));
     $('cb-deck-cost-add').appendChild(btn);
   }
+  document.querySelectorAll('#cb-deck-body [data-body]').forEach(btn =>
+    btn.addEventListener('click', deckChange((d) => { d.body = btn.dataset.body; })));
+  // The reward picker: an item, VP, draw a card, or your own image.
+  const vpArt = () => assetUrl('reward/vp') ? 'reward/vp' : 'reward/vp/1';
+  const vpLabel = (v) => `${v > 0 ? '+' : ''}${v}`;
+  const REWARD_CHOICES = [
+    ...deckCfg.items.map(item => ({ label: `Add ${item}`, art: `reward/item/${item}`, reward: { kind: 'item', item } })),
+    { label: 'Add victory points', art: vpArt(), reward: { kind: 'vp', value: 1 } },
+    { label: 'Add draw a card', art: 'reward/card', reward: { kind: 'card' } },
+  ];
+  for (const choice of REWARD_CHOICES) {
+    const btn = button('cb-cost-add cb-reward-add', choice.label, iconOrMark(choice.art, '?'));
+    btn.addEventListener('click', deckChange((d) => {
+      if (d.rewards.length < deckCfg.limits.rewards) d.rewards.push({ ...choice.reward });
+    }));
+    $('cb-deck-reward-add').appendChild(btn);
+  }
+  const ownImage = document.createElement('i');
+  ownImage.className = 'bi bi-upload';
+  const ownBtn = button('cb-cost-add cb-reward-add', 'Add your own image', ownImage);
+  ownBtn.addEventListener('click', () => pickFile('reward'));
+  $('cb-deck-reward-add').appendChild(ownBtn);
+
   $('cb-deck-title').addEventListener('input', deckChange((d, evt) => { d.title = evt.target.value; }));
-  $('cb-deck-instruction').addEventListener('input', deckChange((d, evt) => { d.craft.instruction = evt.target.value; }));
+  $('cb-deck-instruction').addEventListener('input', deckChange((d, evt) => { d.instruction = evt.target.value; }));
   $('cb-deck-text').addEventListener('input', deckChange((d, evt) => { d.text = evt.target.value; }));
-  const DESCRIPTION_EXAMPLES = {
-    craftable: 'What the card does, e.g. "Place two warriors in a clearing with your pieces. Discard this."',
-    ambush: 'e.g. "In battle in a matching clearing, you may spend this to ambush: As defender, deal two hits immediately."',
-    dominance: 'e.g. "You win the game if you rule three mouse clearings at the start of your Birdsong."',
+  const EFFECT_EXAMPLES = {
+    instant: 'What the card does, e.g. "Place two warriors in a clearing with your pieces. Discard this."',
+    persistent: 'What the card does, e.g. "Once per turn, you may spend or reveal one mouse card as another suit."',
   };
-  const REWARD_DEFAULTS = { item: { kind: 'item', item: 'sword' }, vp: { kind: 'vp', value: 1 },
-                            card: { kind: 'card' }, image: { kind: 'image', image: null } };
-  document.querySelectorAll('.cb-reward').forEach(row => {
-    const i = Number(row.dataset.reward);
-    row.querySelector('.cb-reward-kind').addEventListener('change', deckChange((d, evt) => {
-      const rewards = d.craft.rewards;
-      if (!evt.target.value) { rewards.splice(i, 1); return; }
-      const next = { ...REWARD_DEFAULTS[evt.target.value] };
-      if (i < rewards.length) rewards[i] = next; else rewards.push(next);
-    }));
-    row.querySelector('.cb-reward-item').addEventListener('change', deckChange((d, evt) => {
-      if (d.craft.rewards[i]) d.craft.rewards[i].item = evt.target.value;
-    }));
-    row.querySelector('.cb-reward-vp').addEventListener('input', deckChange((d, evt) => {
-      const v = Math.round(Number(evt.target.value));
-      if (d.craft.rewards[i] && v) d.craft.rewards[i].value = clamp(v, deckCfg.limits.vp_min, deckCfg.limits.vp_max);
-    }));
-    wireSlot(row.querySelector('.cb-slot'), () => deckCfg.reward_slots[i]);
-  });
 
   function renderDeckCard() {
     const d = design.deck;
     if (!d) return;
+    const custom = d.suit === 'custom';
     document.querySelectorAll('#cb-deck-suits [data-suit]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.suit === d.suit);
       btn.setAttribute('aria-checked', btn.dataset.suit === d.suit);
     });
-    document.querySelectorAll('#cb-deck-kind [data-kind]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.kind === d.kind);
-      btn.setAttribute('aria-checked', btn.dataset.kind === d.kind);
+    customBtn.classList.toggle('active', custom);
+    customBtn.setAttribute('aria-checked', custom);
+    const up = images[d.custom.image];
+    const img = customBtn.querySelector('img');
+    if (up && img.getAttribute('src') !== up.url) img.src = up.url;
+    img.hidden = !up;
+    customBtn.querySelector('.bi').hidden = !!up;
+    customBtn.classList.toggle('cb-suit-empty', !up);
+    // The colour is a custom suit's own; an official suit's bar is its colour.
+    dot.hidden = !custom;
+    dot.style.background = CardDeck.barColor(d, deckCfg);
+    if (!custom) showPop(null);
+    // The card draws a white ring over the image's edge: so does this circle,
+    // the same share of its width, so both show the same crop.
+    const ring = deckCfg.layout.circle_ring.width / (2 * deckCfg.layout.circle.r * W);
+    customBtn.style.setProperty('--cb-ring', `${(ring * customBtn.clientWidth).toFixed(2)}px`);
+    $('cb-deck-custom-remove').hidden = !up;
+    setValue($('cb-deck-color'), d.custom.color);
+    markSwatches($('cb-deck-color-swatches'), d.custom.color);
+    document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.type === d.type);
+      btn.setAttribute('aria-checked', btn.dataset.type === d.type);
     });
-    setValue($('cb-deck-bar-color'), d.bar_color);
-    markSwatches($('cb-deck-bar-swatches'), d.bar_color);
+  }
+
+  function chipRow(row, sig, build) {
+    if (row.dataset.sig === sig) return;   // redrawn only when it changes
+    row.dataset.sig = sig;
+    row.textContent = '';
+    build(row);
   }
 
   function renderDeckText() {
     const d = design.deck;
     if (!d) return;
-    const craftable = d.kind === 'craftable';
-    const item = craftable && d.craft.type === 'item';
-    const show = { craftable, item, description: !item };
-    document.querySelectorAll('[data-deck-show]').forEach(g => { g.hidden = !show[g.dataset.deckShow]; });
-    $('cb-deck-text-label').textContent = d.kind === 'dominance' ? 'Win condition' : 'Description';
+    document.querySelectorAll('[data-deck-show]').forEach(g => { g.hidden = g.dataset.deckShow !== d.body; });
+    document.querySelectorAll('#cb-deck-body [data-body]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.body === d.body);
+      btn.setAttribute('aria-checked', btn.dataset.body === d.body);
+    });
     // An example of what goes here, shown while it's empty (forge_richtext.css).
-    const editor = document.querySelector('[data-deck-show="description"] .forge-rich-text-editor');
-    if (editor) editor.dataset.placeholder = DESCRIPTION_EXAMPLES[d.kind] || DESCRIPTION_EXAMPLES.craftable;
+    const editor = document.querySelector('[data-deck-show="effect"] .forge-rich-text-editor');
+    if (editor) editor.dataset.placeholder = EFFECT_EXAMPLES[d.type];
     $('cb-deck-text-overflow').hidden = !deckOverflow;
     setValue($('cb-deck-title'), d.title);
-    setValue($('cb-deck-instruction'), d.craft.instruction);
-    document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.type === d.craft.type);
-      btn.setAttribute('aria-checked', btn.dataset.type === d.craft.type);
-    });
-    // The cost row, redrawn only when the cost changes.
-    const row = $('cb-deck-cost-row');
-    const sig = d.craft.cost.join();
-    if (row.dataset.sig !== sig) {
-      row.dataset.sig = sig;
-      row.textContent = '';
-      d.craft.cost.forEach((cost, i) => {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'cb-cost-chip';
-        chip.title = `Remove ${cost}`;
-        chip.appendChild(iconOrMark(`cost/${cost}`, '?'));
-        chip.addEventListener('click', deckChange((dd) => { dd.craft.cost.splice(i, 1); }));
+    setValue($('cb-deck-instruction'), d.instruction);
+
+    chipRow($('cb-deck-cost-row'), d.cost.join(), (row) => {
+      d.cost.forEach((cost, i) => {
+        const chip = button('cb-cost-chip', `Remove ${cost}`, iconOrMark(`cost/${cost}`, '?'));
+        chip.addEventListener('click', deckChange((dd) => { dd.cost.splice(i, 1); }));
         row.appendChild(chip);
       });
-    }
-    $('cb-deck-cost-count').textContent = `${d.craft.cost.length} / ${deckCfg.limits.cost}`;
-    document.querySelectorAll('#cb-deck-cost-add [data-cost]').forEach(btn => {
-      btn.disabled = d.craft.cost.length >= deckCfg.limits.cost;
     });
-    document.querySelectorAll('.cb-reward').forEach(rowEl => {
-      const i = Number(rowEl.dataset.reward);
-      const r = d.craft.rewards[i];
-      const kindSel = rowEl.querySelector('.cb-reward-kind');
-      setValue(kindSel, r ? r.kind : '');
-      // The second reward only once there's a first.
-      rowEl.hidden = i > d.craft.rewards.length;
-      rowEl.querySelector('.cb-reward-item').hidden = !r || r.kind !== 'item';
-      if (r && r.kind === 'item') setValue(rowEl.querySelector('.cb-reward-item'), r.item);
-      rowEl.querySelector('.cb-reward-vp').hidden = !r || r.kind !== 'vp';
-      if (r && r.kind === 'vp') setValue(rowEl.querySelector('.cb-reward-vp'), r.value);
-      rowEl.querySelector('.cb-reward-image').hidden = !r || r.kind !== 'image';
-      if (r && r.kind === 'image') fillSlot(rowEl.querySelector('.cb-slot'), r.image);
+    $('cb-deck-cost-count').textContent = `${d.cost.length} / ${deckCfg.limits.cost}`;
+    document.querySelectorAll('#cb-deck-cost-add [data-cost]').forEach(btn => {
+      btn.disabled = d.cost.length >= deckCfg.limits.cost;
+    });
+
+    chipRow($('cb-deck-reward-row'), JSON.stringify(d.rewards), (row) => {
+      d.rewards.forEach((r, i) => {
+        const remove = deckChange((dd) => { dd.rewards.splice(i, 1); });
+        let chip;
+        if (r.kind === 'image') {
+          const up = images[r.image];
+          const img = document.createElement('img');
+          if (up) img.src = up.url;
+          img.alt = '';
+          chip = button('cb-cost-chip cb-reward-chip', 'Remove your image', img);
+        } else if (r.kind === 'vp') {
+          chip = button('cb-cost-chip cb-reward-chip', `Remove ${r.value} victory points`);
+          if (assetUrl('reward/vp')) {   // a plain laurel: the number goes over it, as on the card
+            chip.appendChild(iconOrMark('reward/vp', ''));
+            const n = document.createElement('span');
+            n.className = 'cb-vp-n';
+            n.textContent = vpLabel(r.value);
+            chip.appendChild(n);
+          } else {                       // the stand-in pictures have their number
+            chip.appendChild(iconOrMark(`reward/vp/${r.value}`, vpLabel(r.value)));
+          }
+        } else {
+          const art = r.kind === 'item' ? `reward/item/${r.item}` : 'reward/card';
+          chip = button('cb-cost-chip cb-reward-chip', `Remove ${r.kind === 'item' ? r.item : 'draw a card'}`,
+                        iconOrMark(art, '?'));
+        }
+        chip.addEventListener('click', remove);
+        if (r.kind !== 'vp') { row.appendChild(chip); return; }
+        // VP: up and down arrows beside it; the middle removes it.
+        const group = document.createElement('div');
+        group.className = 'cb-vp-group';
+        const step = (delta, label, icon) => {
+          const b = button('cb-vp-step', label);
+          b.innerHTML = `<i class="bi bi-caret-${icon}-fill"></i>`;
+          // From -9 to +9, skipping 0 (a reward of nothing).
+          b.addEventListener('click', deckChange((dd) => {
+            let v = dd.rewards[i].value + delta;
+            if (v === 0) v += delta;
+            dd.rewards[i].value = clamp(v, deckCfg.limits.vp_min, deckCfg.limits.vp_max);
+          }));
+          return b;
+        };
+        const steps = document.createElement('div');
+        steps.className = 'cb-vp-steps';
+        steps.append(step(1, 'More victory points', 'up'), step(-1, 'Fewer victory points', 'down'));
+        group.append(chip, steps);
+        row.appendChild(group);
+      });
+    });
+    $('cb-deck-reward-count').textContent = `${d.rewards.length} / ${deckCfg.limits.rewards}`;
+    document.querySelectorAll('#cb-deck-reward-add .cb-reward-add').forEach(btn => {
+      btn.disabled = d.rewards.length >= deckCfg.limits.rewards;
     });
   }
 
   // ── Start ─────────────────────────────────────────────────────────────────
+  CardText.setIcons(config.deck.inline_icons);   // before anything lays text out
   if (config.notice) alertBox('warning', [config.notice]);
   render();
   // The title's fit is measured in its font, which may load after the first draw.

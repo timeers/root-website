@@ -37,7 +37,7 @@ import re
 import secrets
 from io import BytesIO
 
-from . import card_deck
+from . import card_deck, card_text
 
 DESIGN_VERSION = 1
 # Bump to re-render every built card (the fingerprint includes it).
@@ -58,7 +58,7 @@ ART_MIN_W, ART_MAX_W = 0.1, 2.5  # art width, card widths
 ART_PLACEHOLDER_ASPECT = 0.75   # height/width of the empty art frame (editor only)
 TITLE_MARGIN = 0.06             # title keeps this card fraction clear each side
 
-DEFAULT_BACKGROUND = '#ffffff'
+DEFAULT_BACKGROUND = '#808080'   # grey: easier to see the card against than white
 DEFAULT_TEXT_COLOR = '#000000'
 # Colour presets; the faction's or post's own colour joins each set (swatches()),
 # and the colour picker gives any other.
@@ -84,13 +84,11 @@ FORMATS = [
     {'key': 'custom', 'label': 'Custom', 'ready': True, 'steps': ['background', 'content', 'review'],
      'hint': 'A title and a piece of art, placed wherever you like.'},
     {'key': 'deck', 'label': 'Deck', 'ready': True,
-     'steps_by_kind': {'craftable': ['card', 'background', 'text', 'review'],
-                       'ambush': ['card', 'background', 'text', 'review'],
-                       'dominance': ['card', 'text', 'review']},
+     'steps': ['card', 'background', 'text', 'review'],
      'labels': {'background': {'name': 'Art', 'heading': 'Art',
                                'hint': 'The card\'s art fills the card behind the bars and boxes. '
                                        'Drag it to position it.'}},
-     'hint': 'A suited card for a shared deck: craftable, Ambush! or Dominance.'},
+     'hint': 'A suited card for a shared deck: instant or persistent, with or without a crafting cost.'},
     {'key': 'vagabond', 'label': 'Vagabond', 'ready': False, 'hint': 'Vagabond character card.'},
     {'key': 'captain', 'label': 'Captain', 'ready': False, 'hint': 'Captain card.'},
     {'key': 'leader', 'label': 'Leader', 'ready': False, 'hint': 'Faction leader card.'},
@@ -158,10 +156,6 @@ def migrate_design(design):
             el.pop('crop', None)
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 el.update(x=box[0], y=box[1], w=box[2])
-    # Deck costs were capped at 5 before the boards (1-4) came in.
-    craft = (design.get('deck') or {}).get('craft') if isinstance(design.get('deck'), dict) else None
-    if isinstance(craft, dict) and isinstance(craft.get('cost'), list):
-        craft['cost'] = [c for c in craft['cost'] if c in card_deck.COSTS][:card_deck.MAX_COST]
     return design
 
 
@@ -296,6 +290,7 @@ def design_fingerprint(design, images):
     }
     if (design or {}).get('format') == 'deck':
         payload['a'] = card_deck.assets_digest()   # new or edited artwork redraws it
+        payload['t'] = card_text.icons_digest((design.get('deck') or {}).get('text') or '')   # and icons
     return hashlib.md5(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -352,15 +347,16 @@ def _prepare_cropped_image(src_path, box, draw_w, draw_h, dpi):
     return out_path
 
 
-def _draw_image(c, image, rect, card_w, card_h, dpi):
+def _draw_image(c, image, rect, card_w, card_h, dpi, visible=None):
     """Draw `image` (a design-image row) at `rect` (points, top-left origin). Only
-    the part on the card is embedded: art hanging off it (Custom art, or a cover-
-    fitted background) would otherwise go into the PDF whole, on every card of a
-    sheet."""
+    the part on the card (or within `visible`, (x0, y0, x1, y1)) is embedded: art
+    hanging off it (Custom art, or a cover-fitted background) would otherwise go
+    into the PDF whole, on every card of a sheet."""
     from the_forge.pdf_engine import _prepare_scaled_image
     x, y, dw, dh = rect
-    vx0, vy0 = max(x, 0), max(y, 0)
-    vx1, vy1 = min(x + dw, card_w), min(y + dh, card_h)
+    bx0, by0, bx1, by1 = visible or (0, 0, card_w, card_h)
+    vx0, vy0 = max(x, bx0), max(y, by0)
+    vx1, vy1 = min(x + dw, bx1), min(y + dh, by1)
     if vx1 <= vx0 or vy1 <= vy0:
         return
     if (vx0, vy0, vx1, vy1) == (x, y, x + dw, y + dh):
@@ -493,27 +489,44 @@ def swatches(presets, theme_color=None):
     return out
 
 
+def cleaned_design(card, images=None):
+    """The card's design, cleaned (so it's always in today's shape), or a fresh
+    design when it has none. For the builder page and the printed sheet, which
+    read a stored design without saving it."""
+    images = images if images is not None else list(card.design_images.all())
+    if card.design:
+        design, _ = clean_design(migrate_design(card.design), {i.key for i in images})
+        if design:
+            return design
+    return default_design(title=card.name or '')
+
+
 def deck_config():
     """What the preview needs to lay out a Deck card (card_deck.js)."""
     from the_keep.models import SUIT_HEX
+    from the_forge.inline_images import picker_image_map, picker_keywords
     return {
         'layout': card_deck.LAYOUT, 'colors': card_deck.COLORS, 'box_style': card_deck.BOX_STYLE,
-        'assets': card_deck.assets_config(), 'bar_text': card_deck.BAR_TEXT, 'ink': card_deck.INK,
+        'assets': card_deck.assets_config(), 'ink': card_deck.INK,
         'suits': [{'key': s, 'label': card_deck.SUIT_TAGS[s], 'color': SUIT_HEX[card_deck.SUIT_TAGS[s]].lower()}
                   for s in card_deck.SUITS],
-        'kinds': [{'key': k, 'label': card_deck.KIND_LABELS[k]} for k in card_deck.KINDS],
-        'craft_types': card_deck.CRAFT_TYPES, 'costs': card_deck.COSTS, 'items': card_deck.ITEMS,
+        'default_custom_color': card_deck.DEFAULT_CUSTOM_COLOR,
+        'types': card_deck.TYPES, 'costs': card_deck.COSTS, 'items': card_deck.ITEMS,
         'limits': {'cost': card_deck.MAX_COST, 'rewards': card_deck.MAX_REWARDS, 'vp_min': card_deck.VP_MIN,
                    'vp_max': card_deck.VP_MAX, 'title': card_deck.TITLE_MAX,
                    'instruction': card_deck.INSTRUCTION_MAX, 'text': card_deck.TEXT_MAX},
         'default_instruction': card_deck.DEFAULT_INSTRUCTION,
-        'reward_slots': card_deck.REWARD_SLOTS,
         'side_cost_icon': card_deck.SIDE_COST_ICON, 'side_cost_stagger': card_deck.SIDE_COST_STAGGER,
         'top_cost_pad': card_deck.TOP_COST_PAD, 'top_cost_icon': card_deck.TOP_COST_ICON,
         'top_cost_dy': card_deck.TOP_COST_DY,
         'side_board_suit': card_deck.SIDE_BOARD_SUIT,
-        # The Forge rich-text editor's buttons the description offers.
-        'rich_buttons': ['bold', 'italic', 'bolditalic'],
+        # The Forge rich-text editor's buttons the description offers, and its
+        # inline icons (picker order; card_text has their shapes).
+        'rich_buttons': ['bold', 'italic', 'bolditalic', 'image'],
+        'inline_keywords': [k for k in picker_keywords() if k in card_text.icon_keys()],
+        'inline_icons': card_text.icons_config(),
+        # The editor's keyword -> URL map (it drops icons it can't find here).
+        'inline_icon_urls': picker_image_map(),
     }
 
 
@@ -521,7 +534,7 @@ def builder_config(card, *, urls, back_url, theme_color=None, locked_format=None
     """The JSON the builder page reads (json_script 'card-builder-config')."""
     w, h = card_size()
     images = list(card.design_images.all())
-    design = migrate_design(card.design) or default_design(title=card.name or '')
+    design = cleaned_design(card, images)
     return {
         'card': {'w': w, 'h': h, 'id': card.pk},
         'design': design,

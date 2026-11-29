@@ -4,19 +4,25 @@
 Each app's view checks its own permissions and passes the card in; these
 functions do the rest and answer in JSON for card_builder.js.
 
-Image slots (the background, each image element) change on the server at once:
-an upload replaces the slot's image in the card's stored design and deletes the
-one it replaces, and Remove empties it. So a card only ever stores the images its
-design shows, and a reload shows what's in each slot."""
+Every change goes through one commit (_commit): the design is cleaned, the
+card's name and tags follow it, the front is rendered and source images the
+design no longer uses are deleted. Saving commits the page's design; so do image
+uploads and removals, which send the page's current design along with the image
+(card_builder.js queues them, so each is built from the latest state). An upload
+is therefore "save, with this image in this slot", and the server never mixes
+the page's edits with an older stored design.
+
+Slots: 'background', a Custom card's image elements (by id), 'suit' (a Deck
+card's custom suit image) and 'reward' (adds an image reward to a Deck card)."""
 import json
 
 from django.db import transaction
 from django.http import JsonResponse
 
 from . import card_deck
-from .card_builder import (MAX_BODY_BYTES, MAX_DESIGN_IMAGES, clean_design, default_design, image_payload,
-                           migrate_design, new_image_key, prepare_upload, referenced_keys, refresh_card_image,
-                           card_name, card_tags)
+from .card_builder import (MAX_BODY_BYTES, MAX_DESIGN_IMAGES, card_name, card_tags, clean_design, default_design,
+                           image_payload, migrate_design, new_image_key, prepare_upload, referenced_keys,
+                           refresh_card_image)
 
 NEW_CARD_TITLE = "New Card"
 BUSY_MESSAGE = "The card renderer is busy. Your design is saved: press Save again in a moment."
@@ -26,7 +32,7 @@ def _images(card):
     return {image.key: image for image in card.design_images.all()}
 
 
-def _prune(card, design, images):
+def _prune(design, images):
     """Delete the stored images `design` doesn't use; return the ones it does."""
     used = referenced_keys(design)
     for key in [k for k in images if k not in used]:
@@ -34,18 +40,25 @@ def _prune(card, design, images):
     return images
 
 
-def _store(card, design, images):
-    """Keep `design` as the card's, drop unused images and redraw the front. A busy
-    renderer keeps the design; the front catches up on the next save."""
+def _commit(card, design, images):
+    """Make `design` the card's: name and tags follow it, the front is redrawn and
+    unused images go. Returns False when the renderer was busy (the design, name
+    and tags are kept; the front catches up on the next commit)."""
     from the_forge.render_guard import RenderBusy, render_slot
     card.design = design
-    images = _prune(card, design, images)
+    name = card_name(design)
+    if name:
+        card.name = name
+    tags = card_tags(design)
+    if tags is not None:
+        card.tags = tags
+    images = _prune(design, images)
     try:
         with render_slot():
             refresh_card_image(card, images)
         return True
     except RenderBusy:
-        type(card).objects.filter(pk=card.pk).update(design=design)
+        type(card).objects.filter(pk=card.pk).update(design=design, name=card.name, tags=card.tags)
         return False
 
 
@@ -55,23 +68,31 @@ def _stored_design(card, images):
     return design or default_design(title=card.name or '')
 
 
-def _reward_index(design, slot):
-    """The reward a Deck slot ('reward-1', 'reward-2') is, or None."""
-    if design.get('format') == 'deck' and slot in card_deck.REWARD_SLOTS:
-        return card_deck.REWARD_SLOTS.index(slot)
-    return None
+def _sent_design(request, card, images):
+    """(design, error): the page's current design, sent with an upload or removal
+    (a `design` form field), cleaned; the stored one if the page didn't send it."""
+    raw = request.POST.get('design')
+    if raw is None:
+        return _stored_design(card, images), None
+    if len(raw) > MAX_BODY_BYTES:
+        return None, "The design is too large to save."
+    try:
+        design, errors = clean_design(json.loads(raw), images)
+    except (ValueError, TypeError):
+        return None, "The design was malformed."
+    return (None, errors[0]) if errors else (design, None)
+
+
+def _is_deck(design):
+    return design.get('format') == 'deck' and isinstance(design.get('deck'), dict)
 
 
 def _slot_key(design, slot):
-    """(found, key) for a slot: 'background', an image element's id, or a Deck
-    card's custom-image reward."""
+    """(found, key) for a slot that holds one image."""
     if slot == 'background':
         return True, design['background'].get('image')
-    index = _reward_index(design, slot)
-    if index is not None:
-        rewards = design['deck']['craft']['rewards']
-        reward = rewards[index] if index < len(rewards) else {}
-        return True, reward.get('image') if reward.get('kind') == 'image' else None
+    if slot == 'suit' and _is_deck(design):
+        return True, design['deck']['custom'].get('image')
     for el in design['elements']:
         if el['type'] == 'image' and el['id'] == slot:
             return True, el.get('image')
@@ -82,17 +103,16 @@ def _set_slot(design, slot, key):
     if slot == 'background':
         design['background']['image'] = key
         design['background']['offset'] = 0.5   # a new image starts centred
-        return
-    index = _reward_index(design, slot)
-    if index is not None:
-        rewards = design['deck']['craft']['rewards']
-        while len(rewards) <= index:
-            rewards.append({'kind': 'image', 'image': None})
-        rewards[index] = {'kind': 'image', 'image': key}
-        return
-    for el in design['elements']:
-        if el['type'] == 'image' and el['id'] == slot:
-            el['image'] = key
+    elif slot == 'suit' and _is_deck(design):
+        design['deck']['custom']['image'] = key
+        if key:
+            design['deck']['suit'] = card_deck.CUSTOM
+    elif slot == 'reward' and _is_deck(design):
+        design['deck']['rewards'].append({'kind': 'image', 'image': key})
+    else:
+        for el in design['elements']:
+            if el['type'] == 'image' and el['id'] == slot:
+                el['image'] = key
 
 
 def _front_url(card):
@@ -100,10 +120,7 @@ def _front_url(card):
 
 
 def save_design(request, card):
-    """POST {design}: clean the design, sync the card's name to its title, render
-    the front and drop source images the design no longer uses."""
-    from the_forge.render_guard import RenderBusy, render_slot
-
+    """POST {design}: commit the page's design."""
     if len(request.body) > MAX_BODY_BYTES:
         return JsonResponse({'saved': False, 'errors': ["The design is too large to save."]}, status=413)
     try:
@@ -117,40 +134,33 @@ def save_design(request, card):
     design, errors = clean_design(payload.get('design'), images)
     if errors:
         return JsonResponse({'saved': False, 'errors': errors}, status=400)
-
-    card.design = design
-    name = card_name(design)
-    if name:
-        card.name = name
-    tags = card_tags(design)
-    if tags is not None:
-        card.tags = tags
-    try:
-        with render_slot():
-            refresh_card_image(card, images)
-    except RenderBusy:
-        # Keep the work; the front stays as it was (and its fingerprint with it).
-        type(card).objects.filter(pk=card.pk).update(design=design, name=card.name, tags=card.tags)
+    if not _commit(card, design, images):
         return JsonResponse({'saved': True, 'rendered': False, 'message': BUSY_MESSAGE}, status=503)
-
-    _prune(card, design, images)
-
     return JsonResponse({'saved': True, 'rendered': True, 'name': card.name or '',
                          'front_url': _front_url(card), 'message': "Saved."})
 
 
 def upload_image(request, card):
-    """POST multipart `image` and `slot`: put the image in that slot of the card's
-    stored design, replacing (and deleting) the one there."""
+    """POST multipart `image`, `slot` and the page's `design`: commit the design
+    with the image in that slot (the one it replaces goes)."""
     upload = request.FILES.get('image')
     if not upload:
         return JsonResponse({'ok': False, 'error': "Choose an image to upload."}, status=400)
     images = _images(card)
-    design = _stored_design(card, images)
+    # The design is checked before the file is stored, so a bad one leaves nothing behind.
+    design, error = _sent_design(request, card, images)
+    if error:
+        return JsonResponse({'ok': False, 'error': error}, status=400)
     slot = request.POST.get('slot', '')
-    found, current = _slot_key(design, slot)
-    if not found:
-        return JsonResponse({'ok': False, 'error': "There's nowhere on this card for that image."}, status=400)
+    if slot == 'reward' and _is_deck(design):
+        if len(design['deck']['rewards']) >= card_deck.MAX_REWARDS:
+            return JsonResponse({'ok': False, 'error': f"A card has at most {card_deck.MAX_REWARDS} rewards."},
+                                status=400)
+        current = None
+    else:
+        found, current = _slot_key(design, slot)
+        if not found:
+            return JsonResponse({'ok': False, 'error': "There's nowhere on this card for that image."}, status=400)
     if len(referenced_keys(design) - {current}) >= MAX_DESIGN_IMAGES:
         return JsonResponse({'ok': False, 'error': f"A card can hold {MAX_DESIGN_IMAGES} images."}, status=400)
     try:
@@ -162,21 +172,25 @@ def upload_image(request, card):
     image.save()
     images[image.key] = image
     _set_slot(design, slot, image.key)
-    _store(card, design, images)
-    return JsonResponse({'ok': True, 'slot': slot, 'image': image_payload(image), 'front_url': _front_url(card)})
+    _commit(card, design, images)
+    return JsonResponse({'ok': True, 'slot': slot, 'image': image_payload(image), 'name': card.name or '',
+                         'front_url': _front_url(card)})
 
 
 def remove_image(request, card):
-    """POST `slot`: empty that slot of the card's stored design, deleting its image."""
+    """POST `slot` and the page's `design`: commit the design with that slot empty
+    (its image goes)."""
     images = _images(card)
-    design = _stored_design(card, images)
+    design, error = _sent_design(request, card, images)
+    if error:
+        return JsonResponse({'ok': False, 'error': error}, status=400)
     slot = request.POST.get('slot', '')
     found, _ = _slot_key(design, slot)
     if not found:
         return JsonResponse({'ok': False, 'error': "There's no such image on this card."}, status=400)
     _set_slot(design, slot, None)
-    _store(card, design, images)
-    return JsonResponse({'ok': True, 'slot': slot, 'front_url': _front_url(card)})
+    _commit(card, design, images)
+    return JsonResponse({'ok': True, 'slot': slot, 'name': card.name or '', 'front_url': _front_url(card)})
 
 
 def create_card(card_model, group):

@@ -1,20 +1,29 @@
 /* The Card Builder's Deck format in the browser: the preview half of
    the_keep/services/card_deck.py. displayList mirrors card_deck.display_list
-   piece for piece (same LAYOUT numbers, from config.deck), and Renderer draws the
-   pieces as SVG, reusing each piece's node by key so images never reload.
+   piece for piece (same LAYOUT numbers and tunables, from config.deck), and
+   Renderer draws the pieces as SVG, reusing each piece's node by key so images
+   never reload.
 
    CardDeck.displayList(design, images, W, H, cfg) -> [piece]
+   CardDeck.barColor(deck, cfg) -> the top bar's colour
    new CardDeck.Renderer(group, cfg).render(pieces, images) */
 (function () {
   'use strict';
 
   const SVGNS = 'http://www.w3.org/2000/svg';
   const T = () => window.CardText;
+  const CUSTOM = 'custom';
 
   function contain(x, y, w, h, iw, ih) {
     const scale = Math.min(w / iw, h / ih);
     const dw = iw * scale, dh = ih * scale;
     return [x + (w - dw) / 2, y + (h - dh) / 2, dw, dh];
+  }
+
+  // card_deck.bar_color: the suit's own colour, or a custom suit's chosen one.
+  function barColor(deck, cfg) {
+    if (deck.suit === CUSTOM) return (deck.custom && deck.custom.color) || cfg.default_custom_color;
+    return (cfg.suits.find(s => s.key === deck.suit) || cfg.suits[0]).color;
   }
 
   function displayList(design, images, W, H, cfg) {
@@ -66,24 +75,42 @@
       }
     };
     const bar = () => {
-      items.push({ t: 'rect', k: 'bar', x: 0, y: 0, w: W, h: L.bar.h * H, fill: deck.bar_color });
+      items.push({ t: 'rect', k: 'bar', x: 0, y: 0, w: W, h: L.bar.h * H, fill: barColor(deck, cfg) });
       imgStretch('bar-texture', 'bar_texture', 0, 0, W, L.bar.h * H);
       const line = L.bar_line;   // the thin line under the bar
       if (line.width > 0) {
         items.push({ t: 'rect', k: 'bar-line', x: 0, y: L.bar.h * H + line.gap, w: W, h: line.width, fill: line.color });
       }
     };
+    // card_deck._suit_circle
     const suitCircle = () => {
-      const c = L.circle, r = c.r * W;
-      img('suit', `suit/${deck.suit}`, c.cx * W - r, c.cy * H - r, 2 * r, 2 * r);
+      const c = L.circle, r = c.r * W, cx = c.cx * W, cy = c.cy * H;
+      if (deck.suit !== CUSTOM) {
+        img('suit', `suit/${deck.suit}`, cx - r, cy - r, 2 * r, 2 * r);
+        return;
+      }
+      const ring = L.circle_ring;
+      const up = images[(deck.custom || {}).image];
+      if (up && up.width && up.height) {
+        const scale = Math.max(2 * r / up.width, 2 * r / up.height);
+        const w = up.width * scale, h = up.height * scale;
+        items.push({ t: 'img', k: 'suit', upload: up.key, x: cx - w / 2, y: cy - h / 2, w, h, circle: [cx, cy, r] });
+        items.push({ t: 'circle', k: 'suit-ring', cx, cy, r: r - ring.width / 2, stroke: ring.color, sw: ring.width });
+      } else {
+        items.push({ t: 'circle', k: 'suit', cx, cy, r: r - ring.width / 2, fill: barColor(deck, cfg),
+                     stroke: ring.color, sw: ring.width });
+      }
     };
-    const barText = () => {
-      const str = cfg.bar_text[deck.kind];
-      if (str) text('bar-text', str, 'lum', L.bar_text.size, L.bar_text.right * W, L.bar_text.baseline * H, 'end');
+    // card_deck._fit_size
+    const fitSize = (str, maxW, spec) => {
+      const unit = T().unitWidth(str, 'lum') + Math.max(str.length - 1, 0) * spec.spacing;
+      return unit <= 0 ? spec.size : Math.max(spec.min, Math.min(spec.size, maxW / unit));
     };
-    const titleSize = (title, maxW) => {
-      const unit = T().unitWidth(title, 'lum') + Math.max(title.length - 1, 0) * L.title.spacing;
-      return unit <= 0 ? L.title.size : Math.max(L.title.min, Math.min(L.title.size, maxW / unit));
+    const barTitle = () => {
+      if (!deck.title) return;
+      const b = L.bar_title;
+      const sz = fitSize(deck.title, (b.right - b.left) * W, b);
+      text('bar-title', deck.title, 'lum', sz, b.right * W, b.baseline * H, 'end', cfg.ink, b.spacing * sz);
     };
     const reward = (key, kind, src, x, y, sz) => {
       if (kind === 'item') img(key, `reward/item/${src.item}`, x, y, sz, sz);
@@ -91,7 +118,7 @@
       else if (kind === 'vp') {
         if (A['reward/vp']) {
           img(key, 'reward/vp', x, y, sz, sz);
-          text(key + '-n', `+${src.value}`, 'b', sz * 0.42, x + sz / 2, y + sz * 0.62, 'middle');
+          text(key + '-n', `${src.value > 0 ? '+' : ''}${src.value}`, 'b', sz * 0.42, x + sz / 2, y + sz * 0.62, 'middle');
         } else {
           img(key, `reward/vp/${src.value}`, x, y, sz, sz);
         }
@@ -102,7 +129,7 @@
     };
     const drawableRewards = () => {
       const out = [];
-      for (const r of deck.craft.rewards.slice(0, cfg.limits.rewards)) {
+      for (const r of deck.rewards.slice(0, cfg.limits.rewards)) {
         if (r.kind === 'image') {
           const up = images[r.image];
           if (up && up.width && up.height) out.push(['image', up]);
@@ -121,7 +148,7 @@
       art('box', name, x0, y0, bw, bh, style === 'stone' ? C.stone : C.parchment, C.box_edge, 0.8);
       const padX = spec.pad_x * bw, padY = spec.pad_y * bh;
       const ix = x0 + padX, iy = y0 + padY, iw = bw - 2 * padX, ih = bh - 2 * padY;
-      const tSize = title ? titleSize(title, iw) : 0;
+      const tSize = title ? fitSize(title, iw, L.title) : 0;
       let gap = title ? L.title.gap * H : 0;
       const room = Math.max(ih - tSize - gap, 0);
       let bodyH = 0, laid = null, rewards = null, instr = null, icon = 0;
@@ -173,8 +200,7 @@
     // card_deck._costs: the top board for the count, the suit's side board with
     // the icons staggered (SIDE_COST_STAGGER).
     const costs = () => {
-      const cost = deck.craft.cost.slice(0, cfg.limits.cost);
-      if (!cost.length) return;
+      const cost = deck.cost.slice(0, cfg.limits.cost);
       const n = cost.length;
       const t = L.top_cost;
       let name = `plank/top/${n}`;
@@ -199,36 +225,19 @@
       });
     };
 
-    if (deck.kind === 'dominance') {
-      items.push({ t: 'rect', k: 'paper', x: 0, y: 0, w: W, h: H, fill: C.dominance_paper });
-      bar();
-      const template = imgStretch('template', `dominance/${deck.suit}`, 0, 0, W, H);
-      suitCircle();
-      barText();
-      if (!template) {
-        const spec = L.dominance_box;
-        const [bw, bh] = size('box/stone', spec.fallback[0] * W, spec.fallback[1] * H);
-        art('box', 'box/stone', spec.cx * W - bw / 2, spec.top * H, bw, bh, C.stone, C.box_edge, 0.8);
-      }
-      const t = L.dominance_text;
-      const tx = t.x * W, ty = t.y * H, tw = t.w * W, th = t.h * H;
-      if (deck.text) {
-        const laid = T().layout(deck.text, tw, th, L.text.size + 1, L.text.min);
-        para('text', laid, tx, ty + Math.max(th - laid.height, 0) / 2, tw, [tx, ty, tw, th]);
-      }
-      return items;
-    }
+    // card_deck.display_list: the cost decides the layout.
     bar();
     suitCircle();
-    if (deck.kind === 'ambush') {
-      barText();
-      fixedBox(L.ambush_box, 'ambush', '', ['para', deck.text]);
-      return items;
+    const hasCost = deck.cost.length > 0;
+    const body = deck.body === 'reward' ? ['rewards', drawableRewards(), deck.instruction] : ['para', deck.text];
+    const style = cfg.box_style[deck.type][hasCost ? 'cost' : 'none'];
+    if (hasCost) {
+      costs();
+      fixedBox(L.box, style, deck.title, body);
+    } else {
+      barTitle();
+      fixedBox(deck.type === 'instant' ? L.instant_box : L.persistent_box, style, '', body);
     }
-    costs();
-    const craft = deck.craft;
-    const body = craft.type === 'item' ? ['rewards', drawableRewards(), craft.instruction] : ['para', deck.text];
-    fixedBox(L.box, cfg.box_style[craft.type], deck.title, body);
     return items;
   }
 
@@ -252,19 +261,26 @@
       return n;
     }
 
-    // A <clipPath> for a piece (card_deck renders the same clip), kept by key.
+    // A <clipPath> for a piece, a rect (`clip`) or a circle (`circle`), kept by key.
     clipFor(item) {
+      const shape = item.circle ? 'circle' : 'rect';
       const id = `cb-clip-deck-${item.k}`;
       let cp = this.clips.get(item.k);
-      if (!cp) {
+      if (!cp || cp.firstChild.tagName !== shape) {
+        if (cp) cp.remove();
         cp = document.createElementNS(SVGNS, 'clipPath');
         cp.setAttribute('id', id);
-        cp.appendChild(document.createElementNS(SVGNS, 'rect'));
+        cp.appendChild(document.createElementNS(SVGNS, shape));
         this.group.ownerSVGElement.querySelector('defs').appendChild(cp);
         this.clips.set(item.k, cp);
       }
-      const [x, y, w, h] = item.clip;
-      Renderer.set(cp.firstChild, { x, y, width: w, height: h });
+      if (item.circle) {
+        const [cx, cy, r] = item.circle;
+        Renderer.set(cp.firstChild, { cx, cy, r });
+      } else {
+        const [x, y, w, h] = item.clip;
+        Renderer.set(cp.firstChild, { x, y, width: w, height: h });
+      }
       return id;
     }
 
@@ -284,17 +300,22 @@
           n = this.node(item, 'rect');
           Renderer.set(n, { x: item.x, y: item.y, width: item.w, height: item.h, rx: item.r || null,
                             fill: item.fill, stroke: item.stroke || null, 'stroke-width': item.stroke ? item.sw : null });
+        } else if (item.t === 'circle') {
+          n = this.node(item, 'circle');
+          Renderer.set(n, { cx: item.cx, cy: item.cy, r: item.r, fill: item.fill || 'none',
+                            stroke: item.stroke || null, 'stroke-width': item.stroke ? item.sw : null });
         } else if (item.t === 'img') {
           n = this.node(item, 'image');
           const href = item.src ? this.cfg.assets[item.src].url : (images[item.upload] || {}).url;
-          Renderer.set(n, { href, x: item.x, y: item.y, width: item.w, height: item.h });
+          Renderer.set(n, { href, x: item.x, y: item.y, width: item.w, height: item.h,
+                            'clip-path': item.circle ? `url(#${this.clipFor(item)})` : null });
         } else if (item.t === 'text') {
           n = this.node(item, 'text');
           Renderer.set(n, { x: item.x, y: item.y, 'font-size': item.size, fill: item.fill,
                             'font-family': T().FACES[item.style], 'letter-spacing': item.spacing || null });
           if (n.textContent !== item.text) n.textContent = item.text;
         } else if (item.t === 'para') {
-          n = this.node(item, 'text');
+          n = this.node(item, 'g');   // its text, and an <image> per inline icon
           T().draw(n, item.laid, item.x, item.top, item.w, item.fill, item.align);
           // Too long for its box even at the smallest size: trimmed to the box.
           Renderer.set(n, { 'clip-path': item.clip ? `url(#${this.clipFor(item)})` : null });
@@ -314,5 +335,5 @@
     }
   }
 
-  window.CardDeck = { displayList, Renderer };
+  window.CardDeck = { displayList, barColor, Renderer };
 })();

@@ -2655,7 +2655,7 @@ class CardSheetVectorTests(_ForgeCardBuilderBase):
         card = ForgedCard.objects.create(group=self.group, name='x', front_image=_png('d.png'))
         self.card, self.url = card, reverse('forge-card-builder', args=[card.pk])
         design = cb.default_design('deck', title=title)
-        design['deck']['craft']['cost'] = ['mouse']
+        design['deck']['cost'] = ['mouse']
         self.assertEqual(self._save(design).status_code, 200)
         return card
 

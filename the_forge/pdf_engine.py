@@ -8799,9 +8799,10 @@ class ForgedCardsLayoutEngine:
         # No corner radius — cards butt against each other and get cut along
         # straight gridlines.
         if card.design and card.design_fingerprint:
-            from the_keep.services.card_builder import draw_design
-            images = {image.key: image for image in card.design_images.all()}
-            draw_design(c, card.design, images, x, y, dpi=_canvas_target_dpi(c) or PRINT_DPI)
+            from the_keep.services.card_builder import cleaned_design, draw_design
+            rows = list(card.design_images.all())
+            images = {image.key: image for image in rows}
+            draw_design(c, cleaned_design(card, rows), images, x, y, dpi=_canvas_target_dpi(c) or PRINT_DPI)
             return
         scaled = _scaled_for_canvas(c, path, CARD_SLOT_W, CARD_SLOT_H)
         c.drawImage(

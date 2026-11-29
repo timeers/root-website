@@ -31,11 +31,10 @@ A step-by-step editor for laying out a card's front: a title, a background (a co
   - The builder has one image slot each for the background and the art (either can be left empty). `MAX_DESIGN_IMAGES` (5) is only a ceiling on stored images, leaving room for later formats with more slots.
   - Each image is stored upright (EXIF applied), at most 1600 px on its long side, as WebP.
   - The design refers to an image by its `key`. `sha` (md5 of the stored file), `width` and `height` are stored alongside it.
-  - Slots change on the server straight away, without waiting for Save:
-    - an upload (`build/image/`, with `slot`) puts the image in the card's saved design and deletes the image it replaces;
-    - Remove (`build/image/remove/`) empties the slot and deletes its image.
-
-    Either way the front is redrawn. So a card only stores the images its design shows, and a reload shows what's in each slot. A save also deletes any image its design no longer uses.
+  - **One commit path.** Saves, uploads (`build/image/`, with `slot`) and removals (`build/image/remove/`) all commit through `card_builder_http._commit`: name and tag sync, render, and deleting images the design no longer uses.
+    - Uploads and removals send the page's current `design` with them, so an upload is "save, with this image in this slot".
+    - The page runs these requests one at a time (a queue in `card_builder.js`), each built from the latest design, so an upload in flight can't be undone by an older save.
+  - **Slots:** `background`, a Custom card's art element (by id), `suit` (a Deck card's custom suit image), and `reward` (adds an image reward).
 
 The fingerprint hashes image keys and `sha`, not file paths. A publish or clone copies images to new paths, and the copied card still counts as rendered.
 
@@ -102,28 +101,32 @@ Decks synced from the Forge (`DeckGroup.source_fingerprint` set) are read-only i
 
 A suited card for a shared deck, laid out from data rather than placed by hand. The code is `the_keep/services/card_deck.py` (server) and `the_keep/static/the_keep/card_deck.js` (preview).
 
-**Steps:**
-- Craftable and Ambush!: Format → Card → Art → Text → Review.
-- Dominance: Format → Card → Text → Review.
+**Steps:** Format → Card (suit and type) → Art → Text → Review.
 
-`FORMATS['deck']['steps_by_kind']` sets these, and changing the kind on the Card step rebuilds the track.
+**Data:** `design['deck']`, which `card_deck.clean_deck` cleans and defaults (an old-shaped design simply opens as a default card):
+- `suit`: fox, rabbit, mouse, bird, frog or `custom`.
+- `custom`: `{image, color}`, the custom suit's image (slot `suit`) and top-bar colour. It's kept while an official suit is chosen, but only drawn for a custom one. Official suits always use their `SUIT_HEX` colour.
+- `type`: `instant` or `persistent`.
+- `title`.
+- `cost`: up to 4 of mouse, fox, rabbit, frog and wild, in order.
+- `body`: `effect` (the `text`) or `reward` (the `rewards` and `instruction`). Both are kept; only the chosen one is drawn.
+- `rewards`: up to 2, each an item, VP from −9 to +9 (never 0), draw a card, or an uploaded image.
+- `instruction`: defaults to "Then discard.".
+- `text`: the Forge rich-text editor's HTML, cleaned down to `<strong>`, `<em>`, `<br>` and inline icons `<img data-forge-image="KEY">` (KEY one of the Forge picker's keywords).
 
-**Data:** `design['deck']`, which `card_deck.clean_deck` cleans:
-- `suit`: fox, rabbit, mouse, bird or frog.
-- `kind`: craftable, ambush or dominance.
-- `bar_color`: the top bar. It follows the suit's colour (`SUIT_HEX`) unless changed by hand.
-- `title`: craftable cards only.
-- `craft`:
-  - `type`: item, persistent or instant.
-  - `cost`: up to 5 of mouse, fox, rabbit, frog and wild, in order.
-  - `rewards`: up to 2, each an item, VP 1–9, draw a card, or a custom image in slot `reward-1` or `reward-2`.
-  - `instruction`: defaults to "Then discard.".
-- `text`: the description, or a Dominance card's win condition. It's the Forge rich-text editor's HTML, cleaned down to `<strong>`, `<em>` and `<br>`.
+**The cost decides the layout:**
+- **No cost:** the title goes in the top bar (`LAYOUT['bar_title']`, shrinking to fit). The box sits at `instant_box` (an Ambush! card's place) or `persistent_box` (a Dominance card's place).
+- **A cost:** both cost boards appear, and the title moves into the box at `box`.
+- **Box art:** parchment for instant, stone for persistent; a no-cost instant card uses `box/ambush`.
 
 **On save,** the card's name and tags follow the design:
-- craftable: name = the title, tags `[Suit]`;
-- Ambush!: "Rabbit Ambush", tags `[Suit]`;
-- Dominance: "Mouse Dominance", tags `[Suit, "Dominance"]`.
+- **name:** the title;
+- **tags:** the suit's tag (none for a custom suit), plus `Dominance` for a card with no cost and "Dominance" in its title. A custom-suit Dominance card is tagged just `["Dominance"]`, so TTS writes no suit and Discord colours its embed grey.
+
+**Custom suit circle:** the uploaded image is cover-fitted and clipped to the circle, with a white ring (`LAYOUT['circle_ring']`). With no image yet, the circle is filled with the custom colour. A custom suit uses the bird board for its cost (`SIDE_BOARD_SUIT`).
+- In the Card step, the picker's custom circle draws the same ring at the same share of its width, so it shows the same crop as the card.
+- Clicking it (once it has an image) opens the image options: upload a new image, or remove it.
+- Its colour dot opens only the colours: the suit colours, and any colour.
 
 **Layout:** `card_deck.display_list` turns the design into positioned pieces: rects, images, single lines of text, and wrapped paragraphs.
 - `CardDeck.displayList` builds the same list in the browser from the same `LAYOUT` numbers (sent in `config.deck`).
@@ -132,6 +135,7 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 
 **Wrapped text** (`card_text.py` / `card_text.js`):
 - greedy wrap in Baskerville (regular, bold, italic, bold-italic);
+- inline icons: `ICON_H` × size tall, their width from the icon's shape (the server measures each once, and `config.deck.inline_icons` gives the preview the same numbers). Their bottom sits `ICON_DROP` × size below the baseline, and an icon joins the word it touches;
 - centred lines;
 - shrinks in 0.25 pt steps to fit its box;
 - each run measured once at 1 pt and scaled, so the two sides break lines identically.
@@ -139,7 +143,7 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 **Artwork:** files go in `the_keep/static/card_builder/deck/`, named as below, each as `.svg` or `.png` (a PNG is taken as 300 dpi).
 - **Drawn at native size.** Every piece is drawn at its own size and never stretched. The SVGs are drawn at card scale in mm (the card is 63.5 × 88 mm), so `LAYOUT` only says where each piece goes.
 - **Fallbacks.** A missing piece falls back to an existing site image, or a drawn shape at `LAYOUT`'s fallback size.
-- **Fingerprinting.** The artwork files are part of a Deck card's fingerprint. After adding or editing artwork:
+- **Fingerprinting.** The artwork files, and the inline icons a card's text uses, are part of a Deck card's fingerprint. After adding or editing artwork:
   1. restart the server (`card_deck.asset` caches lookups);
   2. run `python manage.py render_card_fronts` to redraw built cards' saved fronts;
   3. on deploy, run `collectstatic` as usual.
@@ -156,12 +160,11 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 | `reward/item/{sword,boot,crossbow,hammer,tea,coin,torch,bag}` | item rewards | `pdf/inline/item_*.png` |
 | `reward/vp` | a laurel; "+N" is written over it | `pdf/inline/{N}VP.png` |
 | `reward/card` | draw a card | `pdf/inline/+card.png` |
-| `dominance/{suit}` | the whole Dominance card (over the bar colour) | cream card with a stone box |
 
 **Tuning the cost icons.** Edit these constants at the top of `card_deck.py`; the preview reads them too.
 - `SIDE_COST_STAGGER`: where the icons sit on the bottom-left board for each count, 1–4. Each entry is a list of (x, y) centres as fractions of the board.
 - `SIDE_COST_ICON`: the one icon size, as a fraction of the board's width.
-- `TOP_COST_PAD` and `TOP_COST_ICON`: the top board's inset and icon size.
+- `TOP_COST_PAD`, `TOP_COST_ICON` and `TOP_COST_DY`: the top board's inset, icon size and vertical nudge.
 
 ## Printed card sheets
 
