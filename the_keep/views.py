@@ -16,7 +16,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.decorators import login_required
 from django.db.models import (Count, F, Q, Value, Sum, ProtectedError, Count, 
                                 CharField, IntegerField, FloatField, ExpressionWrapper,
-                                Case, When, Prefetch)
+                                Case, When, Prefetch, prefetch_related_objects)
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.core.exceptions import PermissionDenied, MultipleObjectsReturned, FieldError, ObjectDoesNotExist
 from django.core.cache import cache
@@ -5590,6 +5590,10 @@ def view_deckgroup(request, post_slug, language_code, deckgroup_slug):
     if not absolute_uri:
         absolute_uri = build_absolute_uri(request, deckgroup.get_absolute_url())
 
+    # Editing happens on this page (Edit Deck, Add Card, each card's Edit and
+    # Delete), for users who may edit the post and are editors (the endpoints'
+    # editor_required).
+    can_edit_deck = can_edit and request.user.profile.editor
     context = {
         "deckgroup": deckgroup,
         "post": post,
@@ -5597,6 +5601,9 @@ def view_deckgroup(request, post_slug, language_code, deckgroup_slug):
             Prefetch('faqs', queryset=FAQ.objects.filter(language=language))
         ),
         'can_edit': can_edit,
+        'can_edit_deck': can_edit_deck,
+        'card_tags': CardTag.choices,
+        'allow_reorganization': deckgroup.allow_reorganization,
         'language_code': language_code,
         "title": title,
         "has_only_one_card": has_only_one_card,
@@ -5628,7 +5635,7 @@ def add_deckgroup(request, post_slug, language_code, piece_id):
             language=language,
         ).first()
     if existing:
-        return redirect(existing.get_edit_url())
+        return redirect(existing.get_absolute_url())
 
     deckgroup = DeckGroup(
         post=post, 
@@ -5646,71 +5653,48 @@ def add_deckgroup(request, post_slug, language_code, piece_id):
             )
         if form.is_valid():        
             deckgroup.save()
-            return redirect("edit-deckgroup", post_slug=post_slug, language_code=language_code, deckgroup_slug=deckgroup.slug)
+            return redirect(deckgroup.get_absolute_url())
     else:
         form = DeckGroupForm(
             instance=deckgroup,
             initial={'name': suggested_name}
         )
     
-    return render(request, "the_keep/deckgroup/editor.html", {
+    return render(request, "the_keep/deckgroup/create.html", {
         "deckgroup": deckgroup,
         "form": form,
         "post": post,
         "piece": piece,
-        "cards": [],
-        "card_tags": CardTag.choices,
-        "is_create": True,
         "language_code": language_code,
-        "stated_card_count": piece.quantity,
         "title": title,
     })
 
 
-@editor_required
 def edit_deckgroup(request, post_slug, language_code, deckgroup_slug):
+    """POST: save the deck's name and back image (the Edit Deck modal on its
+    page), then go back to the page. The deck is edited on its own page, so a GET
+    (an old /edit/ link) just goes there."""
     post = get_object_or_404(Post, slug=post_slug)
     language = get_object_or_404(Language, code=language_code)
+    deckgroup = get_object_or_404(DeckGroup, slug=deckgroup_slug, post=post, language=language)
+    if request.method != "POST":
+        return redirect(deckgroup.get_absolute_url())
 
-    can_edit = user_can_edit(request, post)
-    if not can_edit:
+    profile = getattr(request.user, 'profile', None) if request.user.is_authenticated else None
+    if not (profile and profile.editor and user_can_edit(request, post)):
         messages.error(request, f'You are not authorized to edit { post.title }.')
-        raise PermissionDenied() 
+        raise PermissionDenied()
 
-    deckgroup = get_object_or_404(
-        DeckGroup, 
-        slug=deckgroup_slug, 
-        post=post, 
-        language=language
-    )
-
-    form = DeckGroupForm(
-        request.POST or None, 
-        request.FILES or None, 
-        instance=deckgroup
-        )
-
-    if request.method == "POST" and form.is_valid():
+    form = DeckGroupForm(request.POST, request.FILES, instance=deckgroup)
+    if form.is_valid():
         form.save()
-        return redirect(
-            "edit-deckgroup", 
-            post_slug=post_slug, 
-            language_code=language_code, 
-            deckgroup_slug=deckgroup_slug
-        )
-    title = deckgroup.name
-    return render(request, "the_keep/deckgroup/editor.html", {
-        "form": form,
-        "deckgroup": deckgroup,
-        "post": deckgroup.post,
-        "cards": deckgroup.cards.all().order_by("order"),
-        "card_tags": CardTag.choices,
-        "is_create": False,
-        "is_edit": True,
-        "language_code": language_code,
-        "title": title,
-        "allow_reorganization": deckgroup.allow_reorganization,
-    })
+        messages.success(request, _("Deck saved."))
+    else:
+        errors = "; ".join(e for errs in form.errors.values() for e in errs)
+        messages.error(request, _("The deck wasn't saved: %(errors)s") % {'errors': errors})
+        deckgroup.refresh_from_db()
+    return redirect(deckgroup.get_absolute_url())
+
 
 @editor_required
 def add_card(request, deckgroup_id):
@@ -5728,7 +5712,7 @@ def add_card(request, deckgroup_id):
             card.save()
             return render(request, "the_keep/deckgroup/partials/card_row.html", {
                 "card": card,
-                "is_edit": True,
+                "can_edit": True,
             })
         else:
             return HttpResponse(f"Invalid form data: {form.errors}", status=400)
@@ -5761,9 +5745,12 @@ def edit_card(request, card_id):
                 # An uploaded front replaces the Card Builder's: its next save re-renders.
                 card.design_fingerprint = ''
             card.save()
+            # The row lists the card's FAQs in its deck's language, as the page does.
+            prefetch_related_objects([card], Prefetch(
+                'faqs', queryset=FAQ.objects.filter(language=card.group.language)))
             return render(request, "the_keep/deckgroup/partials/card_row.html", {
                 "card": card,
-                "is_edit": True,
+                "can_edit": True,
             })
         else:
             return HttpResponse(f"Invalid form data: {form.errors}", status=400)

@@ -94,6 +94,7 @@
       if (up && up.width && up.height) {
         const scale = Math.max(2 * r / up.width, 2 * r / up.height);
         const w = up.width * scale, h = up.height * scale;
+        items.push({ t: 'circle', k: 'suit-bg', cx, cy, r, fill: barColor(deck, cfg) });   // shows through clear parts
         items.push({ t: 'img', k: 'suit', upload: up.key, x: cx - w / 2, y: cy - h / 2, w, h, circle: [cx, cy, r] });
         items.push({ t: 'circle', k: 'suit-ring', cx, cy, r: r - ring.width / 2, stroke: ring.color, sw: ring.width });
       } else {
@@ -106,10 +107,20 @@
       const unit = T().unitWidth(str, 'lum') + Math.max(str.length - 1, 0) * spec.spacing;
       return unit <= 0 ? spec.size : Math.max(spec.min, Math.min(spec.size, maxW / unit));
     };
+    // card_deck._scaled_size
+    const lumUnit = (str, spacing) => T().unitWidth(str, 'lum') + Math.max(str.length - 1, 0) * spacing;
+    const scaledSize = (str, maxW, spec) => {
+      const unit = lumUnit(str, spec.spacing);
+      const full = lumUnit(spec.full_until, spec.spacing), least = lumUnit(spec.min_from, spec.spacing);
+      const t = least > full ? Math.min(Math.max((unit - full) / (least - full), 0), 1) : (unit > full ? 1 : 0);
+      let size = spec.size - t * (spec.size - spec.min);
+      if (unit > 0) size = Math.min(size, maxW / unit);
+      return Math.max(spec.min, size);
+    };
     const barTitle = () => {
       if (!deck.title) return;
       const b = L.bar_title;
-      const sz = fitSize(deck.title, (b.right - b.left) * W, b);
+      const sz = scaledSize(deck.title, (b.right - b.left) * W, b);
       text('bar-title', deck.title, 'lum', sz, b.right * W, b.baseline * H, 'end', cfg.ink, b.spacing * sz);
     };
     const reward = (key, kind, src, x, y, sz) => {

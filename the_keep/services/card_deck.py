@@ -79,9 +79,13 @@ LAYOUT = {
     'circle': {'cx': 0.147, 'cy': 0.105, 'r': 0.103},
     # The suit circle's white ring when it's a custom suit (points).
     'circle_ring': {'width': 1.6, 'color': '#ffffff'},
-    # A card with no cost has its title in the bar: right-aligned at `right`,
-    # shrinking to fit between `left` (clear of the suit circle) and `right`.
-    'bar_title': {'right': 0.95, 'left': 0.27, 'baseline': 0.083, 'size': 17, 'min': 9, 'spacing': 0.0},
+    # A card with no cost has its title in the bar: right-aligned at `right`.
+    # Its size follows its length: a title as wide as `full_until` (or narrower)
+    # gets `size`, one as wide as `min_from` (or wider) gets `min`, and widths
+    # between scale evenly. It also shrinks to fit between `left` (clear of the
+    # suit circle) and `right`, but never below `min`.
+    'bar_title': {'right': 0.95, 'left': 0.27, 'baseline': 0.083, 'size': 16, 'min': 14, 'spacing': 0.0,
+                  'full_until': 'Ambush!', 'min_from': 'Dominance'},
     # Anchored by its top-right corner.
     'top_cost': {'right': 0.95, 'top': 0.035, 'fallback_h': 0.058, 'fallback_slot': 0.08},
     # Anchored by its bottom-left corner.
@@ -100,8 +104,8 @@ LAYOUT = {
     'text': {'size': 9.5, 'min': 6},
     # Rewards row: icons, a comma between rewards (its size and its gap each side
     # as fractions of the icon), then the instruction.
-    'rewards': {'icon': 0.085, 'gap': 0.02, 'instruction_w': 0.22, 'instruction_size': 9,
-                'comma_size': 0.75, 'comma_gap': 0.06, 'comma_baseline': 0.92},
+    'rewards': {'icon': 0.13, 'gap': 0.02, 'instruction_w': 0.22, 'instruction_size': 8,
+                'comma_size': 0.6, 'comma_gap': 0.06, 'comma_baseline': 0.92},
 }
 COLORS = {
     'plank': '#9a6a3f', 'plank_edge': '#5c3b1e',
@@ -407,8 +411,8 @@ def _bar(items, deck, W, H):
 
 def _suit_circle(items, deck, W, H, images):
     """The suit circle, top left: an official suit's tag; a custom suit's image
-    cropped to the circle with a white ring (its colour, ringed, until there's an
-    image)."""
+    cropped to the circle over the bar's colour (which shows through its clear
+    parts), with a white ring (its colour, ringed, until there's an image)."""
     c = LAYOUT['circle']
     r = c['r'] * W
     cx, cy = c['cx'] * W, c['cy'] * H
@@ -418,6 +422,8 @@ def _suit_circle(items, deck, W, H, images):
     ring = LAYOUT['circle_ring']
     img = images.get(deck['custom'].get('image'))
     if img and img.width and img.height:
+        # The bar's colour behind it, showing through any clear parts.
+        items.append({'t': 'circle', 'k': 'suit-bg', 'cx': cx, 'cy': cy, 'r': r, 'fill': bar_color(deck)})
         # Cover the circle's square; the circle clips it.
         scale = max(2 * r / img.width, 2 * r / img.height)
         w, h = img.width * scale, img.height * scale
@@ -438,13 +444,30 @@ def _fit_size(text, max_w, spec):
     return spec['size'] if unit <= 0 else max(spec['min'], min(spec['size'], max_w / unit))
 
 
+def _lum_unit(text, spacing):
+    return card_text.unit_width(text, 'lum') + max(len(text) - 1, 0) * spacing
+
+
+def _scaled_size(text, max_w, spec):
+    """spec['size'] for text up to as wide as spec['full_until'], spec['min']
+    from as wide as spec['min_from'], evenly between; then capped to fit max_w
+    (never below spec['min'])."""
+    unit = _lum_unit(text, spec['spacing'])
+    full, least = _lum_unit(spec['full_until'], spec['spacing']), _lum_unit(spec['min_from'], spec['spacing'])
+    t = min(max((unit - full) / (least - full), 0), 1) if least > full else (1 if unit > full else 0)
+    size = spec['size'] - t * (spec['size'] - spec['min'])
+    if unit > 0:
+        size = min(size, max_w / unit)
+    return max(spec['min'], size)
+
+
 def _bar_title(items, deck, W, H):
     """A card with no cost: its title in the top bar, right-aligned."""
     title = deck['title']
     if not title:
         return
     b = LAYOUT['bar_title']
-    size = _fit_size(title, (b['right'] - b['left']) * W, b)
+    size = _scaled_size(title, (b['right'] - b['left']) * W, b)
     _text(items, 'bar-title', title, 'lum', size, b['right'] * W, b['baseline'] * H, anchor='end',
           spacing=b['spacing'] * size)
 

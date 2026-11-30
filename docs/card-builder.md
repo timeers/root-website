@@ -15,13 +15,27 @@ A step-by-step editor for laying out a card's front: a title, a background (a co
 | Page markup (shared) | `the_keep/templates/the_keep/includes/card_builder.html` |
 | Editor script / styles | `the_keep/static/the_keep/card_builder.js`, `card_builder.css` |
 | Step progress bar (shared with the Map Builder) | `the_keep/static/the_keep/step_progress.js` |
+| "What kind of card?" chooser (deck pages) | `the_keep/templatetags/card_builder_tags.py` (`{% card_chooser %}`), `includes/card_format_picker.html`, `card_format_picker.js` / `.css` |
+
+## Choosing a format
+
+A card's format is chosen on the deck page, before the builder opens, and is fixed from then on: another format means a new card.
+
+1. For testers, **Add Card** and a card's **Edit** open the chooser modal (`CardChooser.open({simple, action})`). It lists **Simple** first (an image-only card: the page's own add or edit modal, opened once the chooser has closed so the modals never stack), then each ready format in `FORMATS` with its `label`, `icon` and one-sentence `hint`. Formats that aren't ready are hidden.
+2. A template on Add posts `format` to `build-card/` (`card_builder_http.create_card`): a new card in that format, rendered, then the builder.
+3. A template on Edit posts `format` to the card's `build/start/` (`start_card`). A card with no format gets that format's default design without being redrawn, so its uploaded front stays until the first save. A card that has a format keeps it.
+4. Edit on a card that already has a format (`data-builder-format` on the row's Edit button) goes straight to its builder: Simple isn't offered for a built card.
+5. Non-testers' Add and Edit open the old modals. In the Keep, decks synced from the Forge get no chooser.
+6. The server keeps the format fixed: `save_design` and the image uploads and removals refuse a design whose format differs from the stored one (`FORMAT_LOCKED`, a 400). A stored design with no format accepts the first one.
+7. Reached directly (an old link), a formatless card's builder page shows the chooser in the page instead (no Simple), posting to `build/start/`; `card_builder.js` never runs without a format.
 
 ## Steps
 
-1. **Format** always comes first. Each format in `FORMATS` lists the steps that follow it (`steps`, e.g. Custom: `background`, `content`, `review`). Only formats that need a background get the Background step.
-2. Until Next locks a format in, the track shows only Format, with the rest of it left empty. Locking a format saves the card. A different format from before starts from its own preset layout, keeping the title text.
-3. A new card has no format (`design.format` is null), so the builder opens on Format. A card that has a format reopens on the step after it.
-4. `locked_format` (from a post page, say) leaves the Format step out.
+Each format in `FORMATS` lists its steps (`steps`, e.g. Custom: `background`, `content`, `review`), and can rename them (`labels`). The builder opens on the first; the track has exactly that many slots.
+
+- The current step's title sits centred above the card and the panel, as in the Map Builder; the panel keeps the step's hint.
+- **Save** is only on the last step (Review). A save that renders goes to the card's page (`config.done_url`: `Card.get_absolute_url`, the Keep deck page with the card highlighted; `ForgedCard.get_absolute_url`, the Forge deck page at `#card-<pk>`). A failed or busy save stays on the page with its message.
+- **Review** shows the card's image as it was when the page opened (fetched into memory at load, since uploads redraw and replace the stored front as you go), then `>`, then the live preview of the new design. There is no other summary: the preview is the review.
 
 ## Storage
 
@@ -56,7 +70,7 @@ The fingerprint hashes image keys and `sha`, not file paths. A publish or clone 
   - It may hang off the card, where it's trimmed, but some of it always stays on the card.
   - The editor draws the selection's handles past the card's edge, so art that hangs off can still be resized.
   - Earlier drafts stored art as a cropped `box`. `migrate_design` turns that into `x`, `y`, `w`.
-- **Background image** is scaled to cover the whole card, so it overhangs on one axis only: a wider image left/right, a taller one up/down. On the Format & Background step, dragging the card slides it along that axis only. `background.offset` places it along that axis: 0 lines up its left/top edge with the card's, 1 its right/bottom edge, and 0.5 (the default, and the value after each new upload) centres it.
+- **Background image** is scaled to cover the whole card, so it overhangs on one axis only: a wider image left/right, a taller one up/down. On the Background (Art) step, dragging the card slides it along that axis only. `background.offset` places it along that axis: 0 lines up its left/top edge with the card's, 1 its right/bottom edge, and 0.5 (the default, and the value after each new upload) centres it.
 - **Text** is centred horizontally. `y` is the baseline.
 - **Elements** are drawn in list order, bottom to top.
 - **Title text** syncs to the card's `name` on save. A blank title leaves the name alone.
@@ -88,20 +102,19 @@ Decks synced from the Forge (`DeckGroup.source_fingerprint` set) are read-only i
 ## Adding a format
 
 1. Add a preset function to `FORMAT_PRESETS` that returns the format's starting `elements`.
-2. Set `ready: True` on its entry in `FORMATS`.
+2. Set `ready: True` on its entry in `FORMATS`, with an `icon` (a Bootstrap icon class) and a one-sentence `hint`: the deck pages' chooser lists it from then on.
 3. If it needs a new element type (rules text, suit icons, …):
    - add cleaning for it in `_clean_element`
    - draw it in `render_design_pdf` and in `drawCard` (JS)
    - add its controls to the panel
 4. For a change that alters existing designs, bump `DESIGN_VERSION` and upgrade old designs in `migrate_design`.
 5. To redraw every built card, bump `CARD_BUILDER_RENDER_VERSION`.
-6. `config.locked_format` (`builder_config(..., locked_format=...)`) fixes the format and skips the step, e.g. when the builder is opened from a Vagabond post.
 
 ## Deck format
 
 A suited card for a shared deck, laid out from data rather than placed by hand. The code is `the_keep/services/card_deck.py` (server) and `the_keep/static/the_keep/card_deck.js` (preview).
 
-**Steps:** Format → Card (suit and type) → Art → Text → Review.
+**Steps:** Card (suit, type and crafting cost) → Text (title, and the box's effect or reward) → Art → Review.
 
 **Data:** `design['deck']`, which `card_deck.clean_deck` cleans and defaults (an old-shaped design simply opens as a default card):
 - `suit`: fox, rabbit, mouse, bird, frog or `custom`.

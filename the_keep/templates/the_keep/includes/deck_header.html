@@ -1,0 +1,28 @@
+{% load static i18n %}
+{% comment %}
+A deck page's header (the Keep's deckgroup/detail.html and the Forge's
+forged_deckgroup_detail.html): the card back, the deck's name, a subtitle and
+the card count. `can_edit` adds the Edit Deck button (it opens #editDeckModal).
+The count is #actual-card-count, which the pages' add/delete scripts update.
+{% endcomment %}
+<link rel="stylesheet" href="{% static 'the_keep/deck_page.css' %}">
+<div class="card deck-header mb-3">
+  <div class="deck-header-back">
+    {% if back_image %}
+      <img src="{{ back_image.url }}" alt="{% trans 'Card back' %}">
+    {% else %}
+      <div class="deck-header-noback"><i class="bi bi-image"></i></div>
+    {% endif %}
+  </div>
+  <div class="deck-header-text">
+    <h1 class="root-title deck-header-name">{{ name }}</h1>
+    {% if subtitle %}<div class="deck-header-subtitle">{{ subtitle }}</div>{% endif %}
+    <div class="deck-header-count"><span id="actual-card-count">{{ count }}</span> {% trans "cards" %}</div>
+  </div>
+  {% if can_edit %}
+    <button type="button" class="btn btn-sm btn-warning deck-header-edit" id="edit-deck-btn"
+            data-bs-toggle="modal" data-bs-target="#editDeckModal">
+      <i class="bi bi-pencil me-1"></i>{% trans "Edit Deck" %}
+    </button>
+  {% endif %}
+</div>

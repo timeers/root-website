@@ -38,6 +38,9 @@
 #cb-progress.cb-names-short .cb-name-short { display: inline; }
 #cb-progress.cb-names-none .cb-step-name { display: none; }
 
+/* The step's title, centred above the card and the panel. */
+.cb-step-title { font-family: 'Luminari', serif; }
+
 /* Card on one side, the step on the other (stacked on narrow screens). */
 .cb-layout { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 992px) {
@@ -116,22 +119,6 @@
 .cb-slot:not(.cb-filled) .cb-slot-remove, .cb-slot:not(.cb-filled) .cb-slot-reset { display: none; }
 .cb-uploading { opacity: .6; pointer-events: none; }
 
-/* Format step */
-.cb-format-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-.cb-format {
-    text-align: left; border: 2px solid var(--bs-border-color, #dee2e6); border-radius: .5rem; background: none;
-    padding: .75rem; display: flex; flex-direction: column; gap: .25rem;
-}
-.cb-format.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 .15rem rgba(13, 110, 253, .15); }
-.cb-format:disabled { opacity: .55; }
-.cb-format-name { font-family: 'Luminari', serif; font-size: 1.05rem; }
-
-/* Review step */
-.cb-review { display: grid; gap: 1rem; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); align-items: start; }
-@media (max-width: 575.98px) { .cb-review { grid-template-columns: minmax(0, 1fr); } }
-.cb-review-front img { width: 100%; border-radius: 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .15); background: #f8f9fa; aspect-ratio: 180 / 249.12; object-fit: cover; }
-.cb-summary dt { font-weight: 600; }
-.cb-summary dd { margin-bottom: .5rem; }
 
 /* The title's colour presets line up with the font toggle beside them. */
 .cb-title-swatches { min-height: calc(1.3rem + .6rem + 6px); }
@@ -223,3 +210,29 @@
     border: 0; background: none; padding: 0 2px; line-height: 1; color: #6c757d; font-size: .9rem;
 }
 .cb-vp-step:hover { color: var(--bs-primary, #0d6efd); }
+
+/* Review: the card's current image > the new one, side by side above the
+   panel (the card's own figure is the live preview). */
+.cb-compare { display: block; }
+.cb-new { margin: 0; }
+.cb-old, .cb-compare-arrow, .cb-new-caption { display: none; }
+.cb-reviewing .cb-layout { grid-template-columns: minmax(0, 1fr); }
+.cb-reviewing .cb-stage { position: static; }
+.cb-reviewing .cb-compare {
+    display: grid; grid-template-columns: minmax(0, 300px) auto minmax(0, 300px);
+    justify-content: center; align-items: center; gap: 1rem;
+}
+.cb-reviewing .cb-old, .cb-reviewing .cb-new-caption { display: block; }
+.cb-reviewing .cb-compare-arrow { display: block; font-size: 2rem; color: var(--bs-secondary-color, #6c757d); }
+.cb-reviewing .cb-card-wrap { max-width: 300px; }
+.cb-reviewing .cb-stage-hint { display: none; }
+.cb-reviewing .cb-panel { max-width: 640px; width: 100%; margin: 0 auto; }
+.cb-old img, .cb-old-empty {
+    display: block; width: 100%; aspect-ratio: 180 / 249.12; object-fit: cover;
+    border-radius: 3.5% / 2.53%; box-shadow: 0 4px 18px rgba(0, 0, 0, .18); background: #f8f9fa;
+}
+.cb-old-empty { display: flex; align-items: center; justify-content: center; color: #adb5bd; font-size: .9rem; }
+@media (max-width: 575.98px) {
+    .cb-reviewing .cb-compare { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: .5rem; }
+    .cb-reviewing .cb-compare-arrow { font-size: 1.4rem; }
+}

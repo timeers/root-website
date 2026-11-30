@@ -3215,6 +3215,14 @@ def _card_png(name='a.png', size=(4, 4), color=(120, 90, 60), fmt='PNG', exif=No
 class CardBuilderDesignTests(TestCase):
     """The design JSON's cleaning, geometry and fingerprint (no database)."""
 
+    def test_ready_formats_and_their_steps(self):
+        self.assertEqual([f['key'] for f in cb.ready_formats()], ['custom', 'deck'])
+        self.assertTrue(all(f['hint'] and f['icon'] for f in cb.ready_formats()))
+        deck = next(f for f in cb.FORMATS if f['key'] == 'deck')
+        self.assertEqual(deck['steps'], ['card', 'text', 'background', 'review'])
+        self.assertEqual(cb.ready_format('deck'), 'deck')
+        self.assertIsNone(cb.ready_format('vagabond'))
+
     def test_clean_clamps_and_drops_what_it_cant_use(self):
         raw = cb.default_design(title='Fox')
         art, title = raw['elements']
@@ -3332,13 +3340,16 @@ class KeepCardBuilderTests(TestCase):
                                 HTTP_ACCEPT='application/json')
 
     def test_page_carries_the_design_config(self):
+        self.client.post(reverse('card-builder-start', args=[self.card.pk]), {'format': 'custom'})
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['config']['design']['elements'][1]['text'], 'Old')
+        self.assertContains(response, '<span id="cb-page-title">Old</span>')
         self.assertEqual(response.context['config']['swatches']['background'][-1]['color'], '#123456')
         self.assertEqual(response.context['config']['swatches']['title'][-1]['color'], '#123456')
         self.assertContains(response, 'data-font="Baskerville-Bold"')
         self.assertContains(response, 'card-builder-config')
+        self.assertEqual(response.context['config']['done_url'], self.card.get_absolute_url())
 
     def test_testers_only(self):
         Profile.objects.filter(user=self.user).update(tester=False)
@@ -3381,6 +3392,7 @@ class KeepCardBuilderTests(TestCase):
         self.assertTrue(image.image.name.endswith('.webp'))
 
     def test_a_slot_holds_one_image_kept_with_the_card(self):
+        self.client.post(reverse('card-builder-start', args=[self.card.pk]), {'format': 'custom'})
         first = self._upload(slot='background').json()['image']['key']
         first_path = self.card.design_images.get(key=first).image.path
         for _ in range(cb.MAX_DESIGN_IMAGES + 1):   # replacing never piles up
@@ -3475,11 +3487,71 @@ class KeepCardBuilderTests(TestCase):
         self.assertEqual(self._upload().status_code, 403)
 
     def test_new_card_opens_in_the_builder_with_a_front(self):
-        response = self.client.post(reverse('card-builder-new', args=[self.group.pk]))
-        card = self.group.cards.exclude(pk=self.card.pk).get()
-        self.assertRedirects(response, reverse('card-builder', args=[card.pk]), fetch_redirect_response=False)
-        self.assertTrue(card.front_image)
-        self.assertTrue(card.design_fingerprint)
+        for fmt in ('deck', 'custom'):
+            response = self.client.post(reverse('card-builder-new', args=[self.group.pk]), {'format': fmt})
+            card = self.group.cards.exclude(pk=self.card.pk).get(design__format=fmt)
+            builder = reverse('card-builder', args=[card.pk])
+            self.assertRedirects(response, builder + '?new=1', fetch_redirect_response=False)
+            self.assertTrue(card.front_image)
+            self.assertTrue(card.design_fingerprint)
+            self.assertEqual(card.name, '')                 # no name or title until the user adds one
+            self.assertEqual(cb.card_name(card.design), '')
+            # Unnamed: the page is "New Card" straight after making it, "Edit Card" after.
+            self.assertContains(self.client.get(builder + '?new=1'), '<span id="cb-page-title">New Card</span>')
+            self.assertContains(self.client.get(builder), '<span id="cb-page-title">Edit Card</span>')
+
+    def test_new_card_needs_a_ready_format(self):
+        for data in ({}, {'format': 'nope'}, {'format': 'vagabond'}):
+            self.client.post(reverse('card-builder-new', args=[self.group.pk]), data)
+        self.assertEqual(self.group.cards.count(), 1)
+
+    def test_start_gives_a_hand_made_card_a_format_without_redrawing_it(self):
+        start = reverse('card-builder-start', args=[self.card.pk])
+        front = self.card.front_image.name
+        response = self.client.post(start, {'format': 'deck'})
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'deck')
+        self.assertEqual(self.card.design['deck']['title'], 'Old')
+        self.assertEqual(self.card.front_image.name, front)    # the uploaded front stays until a save
+        self.assertEqual(self.card.design_fingerprint, '')
+        # A card that has a format keeps it.
+        self.client.post(start, {'format': 'custom'})
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'deck')
+
+    def test_start_refuses_formats_that_arent_ready_and_non_testers(self):
+        start = reverse('card-builder-start', args=[self.card.pk])
+        self.client.post(start, {'format': 'vagabond'})
+        self.card.refresh_from_db()
+        self.assertFalse(self.card.design)
+        Profile.objects.filter(user=self.user).update(tester=False)
+        self.assertEqual(self.client.post(start, {'format': 'deck'}).status_code, 403)
+        self.card.refresh_from_db()
+        self.assertFalse(self.card.design)
+
+    def test_a_formatless_card_opens_on_the_chooser(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('config', response.context)
+        self.assertContains(response, f'action="{reverse("card-builder-start", args=[self.card.pk])}"')
+        self.assertContains(response, 'value="deck"')
+        self.assertNotContains(response, 'data-cb-simple')
+        self.assertNotContains(response, 'card_builder.js')
+
+    def test_the_format_is_locked_once_set(self):
+        self.assertEqual(self._save(cb.default_design('deck', title='Fox')).status_code, 200)
+        response = self._save(cb.default_design('custom', title='Fox'))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("format can't change", response.json()['errors'][0])
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png('art.png', (40, 20)), 'slot': 'background',
+                                     'design': json.dumps(cb.default_design('custom', title='Fox'))},
+                                    HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 400)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'deck')
+        self.assertFalse(self.card.design_images.exists())
 
     def test_uploading_a_front_by_hand_lets_the_builder_redraw_it(self):
         self._save(cb.default_design(title='Fox'))
@@ -3490,34 +3562,149 @@ class KeepCardBuilderTests(TestCase):
         self.card.refresh_from_db()
         self.assertEqual(self.card.design_fingerprint, '')
 
-    def test_deck_editor_builder_buttons_are_for_testers(self):
+    def test_deck_page_chooser_is_for_testers(self):
         from the_gatehouse.models import Language
         self.group.language = Language.objects.get(code='en')
         self.group.save()
-        page = reverse('edit-deckgroup', args=[self.post.slug, 'en', self.group.slug])
-        entry_points = (reverse('card-builder-new', args=[self.group.pk]),       # New card in builder
-                        reverse('card-builder', args=[self.card.pk]),            # a card's builder link
-                        'id="edit-card-builder"')                                # Open in the Card Builder
+        page = self.group.get_absolute_url()
+        entry_points = ('id="cb-chooser"', 'data-cb-simple',
+                        f'data-card-chooser="{reverse("card-builder-new", args=[self.group.pk])}"',
+                        f'data-builder-start="{reverse("card-builder-start", args=[self.card.pk])}"',
+                        reverse('card-builder', args=[self.card.pk]))
         response = self.client.get(page)
         self.assertEqual(response.status_code, 200)
         for entry in entry_points:
             self.assertContains(response, entry)
+        for f in cb.ready_formats():
+            self.assertContains(response, f'value="{f["key"]}"')
+        self.assertNotContains(response, 'value="vagabond"')
+        self.assertNotContains(response, 'id="edit-card-builder"')
         Profile.objects.filter(user=self.user).update(tester=False)
         response = self.client.get(page)
         self.assertEqual(response.status_code, 200)
         for entry in entry_points:
             self.assertNotContains(response, entry)
 
-    def test_builder_buttons_are_for_testers(self):
-        context = {'card': self.card, 'is_edit': True, 'user': self.user}
+    def test_card_rows_tell_built_cards_apart(self):
+        context = {'card': self.card, 'can_edit': True, 'user': self.user}
         self.user.profile.refresh_from_db()
-        self.assertIn(reverse('card-builder', args=[self.card.pk]),
-                      render_to_string('the_keep/deckgroup/partials/card_row.html', context))
+        row = render_to_string('the_keep/deckgroup/partials/card_row.html', context)
+        self.assertIn(reverse('card-builder', args=[self.card.pk]), row)
+        self.assertIn('data-builder-format=""', row)
+        self.card.design = cb.default_design('deck', title='Old')
+        row = render_to_string('the_keep/deckgroup/partials/card_row.html', context)
+        self.assertIn('data-builder-format="deck"', row)
         Profile.objects.filter(user=self.user).update(tester=False)
         self.user.profile.refresh_from_db()
         self.assertNotIn(reverse('card-builder', args=[self.card.pk]),
                          render_to_string('the_keep/deckgroup/partials/card_row.html', context))
 
+
+@override_settings(MEDIA_ROOT=_CARD_MEDIA, CACHES=_LOCMEM)
+class KeepDeckPageTests(TestCase):
+    """A Keep deck's page: viewing for everyone, and editing (the deck, its
+    cards) for its editors, on the same page."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.contrib.auth.signals import user_logged_in
+        from the_gatehouse.models import Language
+        from the_gatehouse.signals import user_logged_in_handler
+        from the_keep.models import Card, DeckGroup, FAQ, Piece
+        user_logged_in.disconnect(user_logged_in_handler)
+        self.addCleanup(user_logged_in.connect, user_logged_in_handler)
+        self.en = Language.objects.create(code='en', name='English')
+        self.fr = Language.objects.create(code='fr', name='French')
+        self.user = User.objects.create_user('deckeditor')
+        Profile.objects.filter(user=self.user).update(group='D', player_onboard=True)
+        profile = Profile.objects.get(user=self.user)
+        self.post = Faction.objects.create(title='Deck Fox', animal='Fox', designer=profile, component='Faction')
+        self.piece = Piece.objects.create(parent=self.post, name='Ambush', type='C', quantity=2)
+        self.group = DeckGroup.objects.create(post=self.post, piece=self.piece, name='Ambush', language=self.en,
+                                              back_image=_card_png('back.png'))
+        self.card = Card.objects.create(group=self.group, name='Raid', front_image=_card_png('front.png'))
+        FAQ.objects.create(post=self.post, question='Can I?', answer='Yes.', language=self.en).reference_cards.add(self.card)
+        FAQ.objects.create(post=self.post, question='Puis-je?', answer='Oui.', language=self.fr).reference_cards.add(self.card)
+        self.page = self.group.get_absolute_url()
+        self.edit_url = reverse('edit-deckgroup', args=[self.post.slug, 'en', self.group.slug])
+
+    EDIT_CONTROLS = ('id="edit-deck-btn"', 'id="editDeckModal"', 'id="add-card-btn"', 'edit-card-btn',
+                     'delete-card-btn', 'id="addCardModal"')
+
+    def test_editors_edit_on_the_page(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.page)
+        self.assertEqual(response.status_code, 200)
+        for control in self.EDIT_CONTROLS:
+            self.assertContains(response, control)
+        self.assertContains(response, 'card-hover')
+        self.assertContains(response, 'id="cardDetailModal"')
+        self.assertContains(response, 'id="copy-card-link-icon"')
+        self.assertContains(response, 'class="root-title deck-header-name">Ambush</h1>')
+        self.assertNotContains(response, 'id="cb-chooser"')     # testers only
+
+    def test_visitors_only_view(self):
+        for login in (None, 'other'):
+            if login:
+                from django.contrib.auth.models import User
+                other = User.objects.create_user(login)
+                Profile.objects.filter(user=other).update(group='D', player_onboard=True)
+                self.client.force_login(other)
+            response = self.client.get(self.page)
+            self.assertEqual(response.status_code, 200)
+            for control in self.EDIT_CONTROLS:
+                self.assertNotContains(response, control)
+            self.assertContains(response, 'card-hover')
+            self.assertContains(response, 'id="cardDetailModal"')
+
+    def test_edit_deck_saves_and_returns_to_the_page(self):
+        self.client.force_login(self.user)
+        response = self.client.post(self.edit_url, {'name': 'Ambushes', 'back_image': _card_png('new.png')})
+        self.group.refresh_from_db()
+        self.assertRedirects(response, self.page, fetch_redirect_response=False)
+        self.assertEqual(self.group.name, 'Ambushes')
+        self.assertTrue(self.group.back_image.name.endswith('.png') or self.group.back_image)
+        # The back image is optional when editing.
+        self.client.post(self.edit_url, {'name': 'Ambush'})
+        self.group.refresh_from_db()
+        self.assertEqual(self.group.name, 'Ambush')
+        self.assertTrue(self.group.back_image)
+
+    def test_edit_deck_is_for_editors_and_old_links_go_to_the_page(self):
+        self.assertRedirects(self.client.get(self.edit_url), self.page, fetch_redirect_response=False)
+        self.assertEqual(self.client.post(self.edit_url, {'name': 'No'}).status_code, 403)
+        from django.contrib.auth.models import User
+        other = User.objects.create_user('stranger')
+        Profile.objects.filter(user=other).update(group='D', player_onboard=True)
+        self.client.force_login(other)
+        self.assertEqual(self.client.post(self.edit_url, {'name': 'No'}).status_code, 403)
+        self.group.refresh_from_db()
+        self.assertEqual(self.group.name, 'Ambush')
+
+    def test_creating_a_deck_goes_to_its_page(self):
+        from the_keep.models import DeckGroup, Piece
+        self.client.force_login(self.user)
+        add = reverse('add-deckgroup', args=[self.post.slug, 'en', self.piece.pk])
+        self.assertRedirects(self.client.get(add), self.page, fetch_redirect_response=False)   # it exists
+        other = Piece.objects.create(parent=self.post, name='Favor', type='C', quantity=3)
+        add = reverse('add-deckgroup', args=[self.post.slug, 'en', other.pk])
+        self.assertContains(self.client.get(add), 'Create Deck')
+        response = self.client.post(add, {'name': 'Favor', 'back_image': _card_png('b.png')})
+        deck = DeckGroup.objects.get(piece=other)
+        self.assertRedirects(response, deck.get_absolute_url(), fetch_redirect_response=False)
+
+    def test_card_rows_from_add_and_edit_have_their_buttons(self):
+        self.client.force_login(self.user)
+        row = self.client.post(reverse('add-card', args=[self.group.pk]),
+                               {'name': 'New', 'front_image': _card_png('n.png'), 'tags': '[]'})
+        self.assertContains(row, 'edit-card-btn')
+        self.assertContains(row, 'card-hover')
+        row = self.client.post(reverse('edit-card', args=[self.card.pk]), {'name': 'Raid!', 'tags': '[]'})
+        self.assertContains(row, 'edit-card-btn')
+        self.assertContains(row, 'Raid!')
+        # Its FAQs, as on the page: only the deck's language.
+        self.assertContains(row, 'Can I?')
+        self.assertNotContains(row, 'Puis-je?')
 
 from the_keep.services import card_deck as cdeck, card_text as ctext
 

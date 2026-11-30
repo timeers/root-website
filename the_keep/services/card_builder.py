@@ -41,7 +41,7 @@ from . import card_deck, card_text
 
 DESIGN_VERSION = 1
 # Bump to re-render every built card (the fingerprint includes it).
-CARD_BUILDER_RENDER_VERSION = 2
+CARD_BUILDER_RENDER_VERSION = 3
 
 # A ceiling on stored source images per card, not a choice offered to users: the
 # builder has one image per slot (background, art), and later formats may add a
@@ -75,20 +75,22 @@ FONTS = {
     'Baskerville-Bold': 'Baskerville-Bold',
 }
 
-# The formats the Format step offers. `steps` are the builder steps after Format,
-# in order (card_builder.js STEP_INFO names them): picking a format decides the
-# rest of the builder. A format whose steps depend on the card's kind gives
-# `steps_by_kind` instead (keyed by design['deck']['kind']); `labels` renames a
-# step for the format (the Deck's background step is its Art).
+# The card formats (templates). A card's format is chosen before the builder
+# opens (the deck page's "what kind of card?" chooser, card_format_picker.html)
+# and can't change after. `steps` are its builder steps, in order
+# (card_builder.js STEP_INFO names them); `labels` renames a step for the format
+# (the Deck's background step is its Art). `icon` and `hint` (one sentence) are
+# for the chooser, which lists the ready ones.
 FORMATS = [
-    {'key': 'custom', 'label': 'Custom', 'ready': True, 'steps': ['background', 'content', 'review'],
+    {'key': 'custom', 'label': 'Custom', 'ready': True, 'icon': 'bi-palette',
+     'steps': ['background', 'content', 'review'],
      'hint': 'A title and a piece of art, placed wherever you like.'},
-    {'key': 'deck', 'label': 'Deck', 'ready': True,
-     'steps': ['card', 'background', 'text', 'review'],
+    {'key': 'deck', 'label': 'Deck', 'ready': True, 'icon': 'bi-collection',
+     'steps': ['card', 'text', 'background', 'review'],
      'labels': {'background': {'name': 'Art', 'heading': 'Art',
                                'hint': 'The card\'s art fills the card behind the bars and boxes. '
                                        'Drag it to position it.'}},
-     'hint': 'A suited card for a shared deck: instant or persistent, with or without a crafting cost.'},
+     'hint': 'A suited card for a shared deck, with a crafting cost, an effect or a reward.'},
     {'key': 'vagabond', 'label': 'Vagabond', 'ready': False, 'hint': 'Vagabond character card.'},
     {'key': 'captain', 'label': 'Captain', 'ready': False, 'hint': 'Captain card.'},
     {'key': 'leader', 'label': 'Leader', 'ready': False, 'hint': 'Faction leader card.'},
@@ -96,6 +98,16 @@ FORMATS = [
     {'key': 'landmark', 'label': 'Landmark', 'ready': False, 'hint': 'Landmark card.'},
 ]
 FORMAT_KEYS = {f['key'] for f in FORMATS}
+
+
+def ready_formats():
+    """The formats a card can be made in now."""
+    return [f for f in FORMATS if f['ready']]
+
+
+def ready_format(key):
+    """`key` if it's a ready format, else None."""
+    return key if key in {f['key'] for f in ready_formats()} else None
 
 _ID_RE = re.compile(r'^[a-z0-9_-]{1,20}$')
 _KEY_RE = re.compile(r'^[0-9a-f]{8}$')
@@ -132,8 +144,8 @@ FORMAT_PRESETS = {
 
 
 def default_design(fmt=None, title=''):
-    """A design in format `fmt`, or with none chosen yet (None): the builder
-    then opens on its Format step."""
+    """A design in format `fmt`, or with none chosen yet (None: a card the
+    builder hasn't been given a format for; its page shows the chooser)."""
     preset = FORMAT_PRESETS.get(fmt, FORMAT_PRESETS['custom'])(title)
     return {
         'v': DESIGN_VERSION,
@@ -530,7 +542,7 @@ def deck_config():
     }
 
 
-def builder_config(card, *, urls, back_url, theme_color=None, locked_format=None, notice=None):
+def builder_config(card, *, urls, back_url, theme_color=None, notice=None):
     """The JSON the builder page reads (json_script 'card-builder-config')."""
     w, h = card_size()
     images = list(card.design_images.all())
@@ -540,16 +552,13 @@ def builder_config(card, *, urls, back_url, theme_color=None, locked_format=None
         'design': design,
         'images': [image_payload(i) for i in images],
         'front_url': card.front_image.url if card.front_image else None,
-        # Each ready format carries its starting design (`preset`), which the
-        # builder applies when the format is locked in.
-        'formats': [{**f, 'preset': FORMAT_PRESETS[f['key']]('')} if f['key'] in FORMAT_PRESETS else f
-                    for f in FORMATS],
+        # The formats' steps and labels (the card's own format is fixed).
+        'formats': FORMATS,
         'deck': deck_config(),
         'fonts': list(FONTS),
         'swatches': {'background': swatches(BACKGROUND_SWATCHES, theme_color),
                      'title': swatches(TITLE_SWATCHES, theme_color)},
         'title_fonts': [{'font': f, 'label': label} for f, label in TITLE_FONTS],
-        'locked_format': locked_format,
         'limits': {
             'images': MAX_DESIGN_IMAGES, 'size_min': SIZE_MIN, 'size_max': SIZE_MAX,
             'art_min_w': ART_MIN_W, 'art_max_w': ART_MAX_W, 'art_placeholder_aspect': ART_PLACEHOLDER_ASPECT,

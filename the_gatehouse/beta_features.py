@@ -91,18 +91,20 @@ BETA_FEATURES = (
         ),
         try_this=(
             'This feature will let you create a deck from scratch. Currently it is hooked up to edit cards page. '
-            'Make a new card with "New card in builder" on a deck',
-            'Open an existing card with "Open in the Card Builder"',
+            'Make a new card with "Add Card" on a deck, and pick a Card Builder template',
+            'Press "Edit" on a card and pick a template to rebuild it in the Card Builder',
             'Place and frame the card art',
         ),
-        where='Open a deck in the Keep or the Forge, then use the Card Builder buttons on it or on a card.',
+        where='Open a deck in the Keep or the Forge, then use its Add Card button or a card\'s Edit button.',
         url_names=(
-            'card-builder', 'card-builder-new', 'card-builder-image', 'card-builder-image-remove',
-            'forge-card-builder', 'forge-card-builder-new', 'forge-card-builder-image',
+            'card-builder', 'card-builder-new', 'card-builder-start', 'card-builder-image',
+            'card-builder-image-remove',
+            'forge-card-builder', 'forge-card-builder-new', 'forge-card-builder-start', 'forge-card-builder-image',
             'forge-card-builder-image-remove',
         ),
         templates=(
-            'the_keep/deckgroup/editor.html',
+            'the_keep/deckgroup/detail.html',
+            'the_keep/deckgroup/partials/deck_editing.html',
             'the_keep/deckgroup/partials/card_row.html',
             'the_forge/forged_deckgroup_detail.html',
             'the_forge/partials/forged_card_row.html',

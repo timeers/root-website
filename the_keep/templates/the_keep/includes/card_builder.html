@@ -11,9 +11,20 @@ card_builder.css, step_progress.js and card_builder.js with it.
     <div id="cb-progress-thumb" aria-hidden="true"></div>
 </div>
 
+<!-- The current step's title, above the card (as in the Map Builder) -->
+<h3 class="cb-step-title root-title text-center mb-3" id="cb-heading"></h3>
+
 <div class="cb-layout">
-    <!-- The card -->
+    <!-- The card. On Review, the card's current image is shown beside it. -->
     <div class="cb-stage">
+        <div class="cb-compare">
+        <figure class="cb-old mb-0" id="cb-old">
+            <img id="cb-old-img" alt="The card's current image">
+            <div class="cb-old-empty" id="cb-old-empty">No image yet</div>
+            <figcaption class="small text-muted text-center mt-2">Current</figcaption>
+        </figure>
+        <i class="bi bi-chevron-right cb-compare-arrow" aria-hidden="true"></i>
+        <figure class="cb-new mb-0">
         <div class="cb-card-wrap" id="cb-card-wrap">
             <svg id="cb-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ config.card.w }} {{ config.card.h }}"
                  role="img" aria-label="Card preview">
@@ -27,21 +38,18 @@ card_builder.css, step_progress.js and card_builder.js with it.
             </svg>
             <div class="cb-drop-hint" aria-hidden="true"><i class="bi bi-image me-1"></i>Drop to use as the art</div>
         </div>
+        <figcaption class="cb-new-caption small text-muted text-center mt-2">New</figcaption>
+        </figure>
+        </div>
         <p class="cb-stage-hint small text-muted text-center mt-2 mb-0" id="cb-stage-hint"></p>
     </div>
 
     <!-- The current step -->
     <div class="cb-panel">
-        <h3 class="root-title mb-1" id="cb-heading"></h3>
         <p class="text-muted" id="cb-hint"></p>
         <div id="cb-alert"></div>
 
-        <!-- Step: Format (decides the steps after it) -->
-        <section class="cb-section" data-panel="format">
-            <div class="cb-format-grid" id="cb-formats"></div>
-        </section>
-
-        <!-- Deck step: Card (suit and type) -->
+        <!-- Deck step: Card (suit, type and crafting cost) -->
         <section class="cb-section" data-panel="card">
             <div class="cb-group">
                 <h5 class="cb-group-title">Suit</h5>
@@ -86,6 +94,15 @@ card_builder.css, step_progress.js and card_builder.js with it.
                     </button>
                     {% endfor %}
                 </div>
+            </div>
+            <div class="cb-group">
+                <h5 class="cb-group-title d-flex justify-content-between align-items-center">
+                    <span>Crafting cost</span>
+                    <span class="small text-muted fw-normal" id="cb-deck-cost-count"></span>
+                </h5>
+                <div class="small text-muted mb-2">Click to add, in order. Click a cost below to remove it.</div>
+                <div class="d-flex flex-wrap gap-2 mb-2" id="cb-deck-cost-add"></div>
+                <div class="cb-cost-row" id="cb-deck-cost-row"></div>
                 <div class="small text-muted mt-2">With no crafting cost, the title goes in the top bar and the box sits lower on the card, like an Ambush! (instant) or Dominance (persistent) card.</div>
             </div>
         </section>
@@ -96,15 +113,6 @@ card_builder.css, step_progress.js and card_builder.js with it.
                 <label class="cb-group-title h5 d-block" for="cb-deck-title">Title</label>
                 <input type="text" class="form-control" id="cb-deck-title" maxlength="{{ config.deck.limits.title }}"
                        placeholder="Sword, Anvil, Favor of the Mice, etc." autocomplete="off">
-            </div>
-            <div class="cb-group">
-                <h5 class="cb-group-title d-flex justify-content-between align-items-center">
-                    <span>Crafting cost</span>
-                    <span class="small text-muted fw-normal" id="cb-deck-cost-count"></span>
-                </h5>
-                <div class="small text-muted mb-2">Click to add, in order. Click a cost below to remove it.</div>
-                <div class="d-flex flex-wrap gap-2 mb-2" id="cb-deck-cost-add"></div>
-                <div class="cb-cost-row" id="cb-deck-cost-row"></div>
             </div>
             <div class="cb-group">
                 <h5 class="cb-group-title">The box holds</h5>
@@ -197,17 +205,6 @@ card_builder.css, step_progress.js and card_builder.js with it.
         </section>
         <input type="file" accept="image/*" class="d-none" id="cb-file">
 
-
-        <!-- Step: Review -->
-        <section class="cb-section" data-panel="review">
-            <div class="cb-review">
-                <figure class="cb-review-front mb-0">
-                    <img id="cb-front" alt="The card's saved image">
-                    <figcaption class="small text-muted mt-1" id="cb-front-caption"></figcaption>
-                </figure>
-                <dl class="cb-summary small mb-0" id="cb-summary"></dl>
-            </div>
-        </section>
 
         <div class="cb-nav d-flex justify-content-between align-items-center gap-2 mt-4">
             <button type="button" class="btn btn-outline-secondary" id="cb-back"><i class="bi bi-arrow-left me-1"></i>Back</button>

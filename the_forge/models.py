@@ -1317,6 +1317,11 @@ class ForgedCard(models.Model):
     def __str__(self):
         return self.name or f'Card {self.pk}'
 
+    def get_absolute_url(self):
+        """The card in its deck's page."""
+        from django.urls import reverse
+        return f"{reverse('forge-deckgroup-detail', args=[self.group_id])}#card-{self.pk}"
+
     def save(self, *args, **kwargs):
         if not self.pk:
             from django.db.models import Max

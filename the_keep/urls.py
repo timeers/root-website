@@ -128,6 +128,7 @@ urlpatterns = [
     path('cards/<int:card_id>/build/image/remove/', card_builder_views.card_builder_image_remove,
          name='card-builder-image-remove'),
     path('decks/<int:deckgroup_id>/build-card/', card_builder_views.card_builder_new, name='card-builder-new'),
+    path('cards/<int:card_id>/build/start/', card_builder_views.card_builder_start, name='card-builder-start'),
 
 
     # Games

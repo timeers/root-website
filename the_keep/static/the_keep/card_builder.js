@@ -31,10 +31,8 @@
   const NUDGE = 0.005;          // arrow keys, card fraction
 
   let design = JSON.parse(JSON.stringify(config.design));
-  if (config.locked_format) design.format = config.locked_format;
   const images = {};
   config.images.forEach(img => { images[img.key] = img; });
-  let frontUrl = config.front_url;
 
   let selected = null;          // an element id
   let drag = null;
@@ -42,47 +40,30 @@
   let saving = false;
   let uploadTarget = null;      // 'background' | an image element id: where the next upload goes
 
-  // Steps. Format comes first and decides the rest (card_builder.FORMATS
-  // `steps`): until Next locks a format in, the track shows only Format, with
-  // the rest of it empty. A caller can fix the format (config.locked_format),
-  // which leaves Format out.
+  // Steps: the card's format (chosen on the deck page, and fixed once set)
+  // decides them (card_builder.FORMATS `steps`, and its `labels`).
   const STEP_INFO = {
-    format: { name: 'Format', heading: 'Choose a format',
-              hint: 'The kind of card this is. It decides the steps that follow.' },
     background: { name: 'Background', heading: 'Background',
                   hint: 'A colour or an image to fill the card behind everything else.' },
     content: { name: 'Title & Art', short: 'Title', heading: 'Title & Art',
                hint: 'Name the card and add art. Drag them on the card to place them.' },
-    card: { name: 'Card', heading: 'Suit and type',
-            hint: "The card's suit (or your own, with its own colour) and whether it's an instant or persistent card." },
+    card: { name: 'Card', heading: 'Suit, Type and Crafting',
+            hint: "The card's suit, whether it's an instant or persistent card, and what it costs to craft." },
     text: { name: 'Text', heading: 'Text',
             hint: "What the card says. Long text shrinks to fit its box." },
-    review: { name: 'Review', heading: 'Review and save',
-              hint: "Save to render the card's image. You can come back and change it any time." },
+    review: { name: 'Review', heading: 'Review and Save',
+              hint: "Your card as it is now, and as it will be. Save to render it and go back to the card; you can change it again any time." },
   };
   const formatInfo = (key) => config.formats.find(f => f.key === key);
-  const formatSteps = (key) => (formatInfo(key) || {}).steps || [];
-  // Room on the track for the longest format's steps, so it doesn't jump when
-  // a format's steps fill it in.
-  const MAX_SLOTS = 1 + Math.max(1, ...config.formats.map(f => (f.steps || []).length));
-  let chosenFormat = config.locked_format || design.format || null;   // picked on the Format step
-  let STEPS = [];
-  function stepList() {
-    const after = (key) => formatSteps(key).map(k =>
-      ({ key: k, ...STEP_INFO[k], ...(((formatInfo(key) || {}).labels || {})[k] || {}) }));
-    if (config.locked_format) return after(config.locked_format);
-    const format = { key: 'format', ...STEP_INFO.format };
-    // The rest only once Next has locked in the format now chosen.
-    return design.format && chosenFormat === design.format ? [format, ...after(design.format)] : [format];
-  }
-  STEPS = stepList();
-  // A card that has its format already opens on the step after it.
-  let step = STEPS.length > 1 && !config.locked_format ? 1 : 0;
+  const fmtInfo = formatInfo(design.format) || {};
+  const STEPS = (fmtInfo.steps || []).map(k => ({ key: k, ...STEP_INFO[k], ...((fmtInfo.labels || {})[k] || {}) }));
+  let step = 0;
   const editing = () => STEPS[step] && STEPS[step].key === 'content';   // things on the card can be selected and dragged
-  const visited = new Set([0, step]);
+  const visited = new Set([0]);
 
   const $ = (id) => document.getElementById(id);
   const svg = $('cb-svg'), content = $('cb-content'), overlay = $('cb-overlay');
+  const builder = document.querySelector('.cb-builder');
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   function el(tag, attrs, parent) {
@@ -294,63 +275,18 @@
     slot.querySelector('.cb-slot-upload span').textContent = img ? 'Replace' : 'Upload';
   }
 
-  function renderFormats() {
-    const grid = $('cb-formats');
-    grid.textContent = '';
-    for (const f of config.formats) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'cb-format';
-      btn.disabled = !f.ready;
-      btn.classList.toggle('active', chosenFormat === f.key);
-      btn.innerHTML = '<span class="cb-format-name"></span><span class="small text-muted"></span>';
-      btn.querySelector('.cb-format-name').textContent = f.label;
-      btn.querySelector('.text-muted').textContent = f.ready ? f.hint : 'Coming soon';
-      btn.addEventListener('click', () => {
-        chosenFormat = f.key;
-        // A different format: its steps aren't known until Next locks it in.
-        rebuildSteps();
-        render();
-      });
-      grid.appendChild(btn);
-    }
-  }
-
-  function renderReview() {
-    const img = $('cb-front');
-    if (frontUrl && img.getAttribute('src') !== frontUrl) img.src = frontUrl;
-    img.hidden = !frontUrl;
-    $('cb-front-caption').textContent = dirty
-      ? 'The last saved image. You have unsaved changes: Save to update it.'
-      : 'The saved image, as it appears in the deck.';
-    const fmt = config.formats.find(f => f.key === design.format);
-    const title = titleEl();
-    const art = artEl();
-    let rows = [
-      ['Title', (title && title.text) || 'None'],
-      ['Format', fmt ? fmt.label : design.format],
-      ['Background', images[design.background.image] ? 'Image' : 'Colour'],
-      ['Art', art && images[art.image] ? 'Yes' : 'None'],
-    ];
-    if (isDeck()) {
-      const d = design.deck;
-      const suit = config.deck.suits.find(x => x.key === d.suit);
-      rows = [['Format', 'Deck'], ['Suit', suit ? suit.label : 'Custom'],
-              ['Type', d.type[0].toUpperCase() + d.type.slice(1)], ['Title', d.title || 'None'],
-              ['Cost', d.cost.length ? d.cost.join(', ') : 'None (title in the top bar)'],
-              ['Box', d.body === 'reward' ? 'Reward' : 'Effect'],
-              ['Art', images[design.background.image] ? 'Yes' : 'None']];
-    }
-    const dl = $('cb-summary');
-    dl.textContent = '';
-    for (const [k, v] of rows) {
-      const dt = document.createElement('dt');
-      dt.textContent = k;
-      const dd = document.createElement('dd');
-      dd.textContent = v;
-      dl.append(dt, dd);
-    }
-  }
+  // Review shows the card's image as it was when the page opened beside the
+  // preview. Uploads redraw (and replace) the stored image as you go, so the
+  // original is fetched now and kept in memory.
+  (function loadOldImage() {
+    const img = $('cb-old-img'), empty = $('cb-old-empty');
+    const show = (url) => { img.hidden = !url; empty.hidden = !!url; if (url) img.src = url; };
+    show(null);
+    if (!config.front_url) return;
+    fetch(config.front_url, { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.blob() : Promise.reject()))
+      .then(blob => show(URL.createObjectURL(blob)), () => show(config.front_url));
+  })();
 
   function stageHint() {
     if (onBackgroundStep()) {
@@ -385,17 +321,15 @@
       btn.classList.toggle('done', visited.has(i) && i !== step);
       if (i === step) btn.setAttribute('aria-current', 'step'); else btn.removeAttribute('aria-current');
     });
-    const locked = STEPS.length > 1 || !!config.locked_format;
     $('cb-back').style.visibility = step > 0 ? 'visible' : 'hidden';
-    $('cb-next').hidden = locked && step === STEPS.length - 1;
-    $('cb-next').disabled = s.key === 'format' && !chosenFormat;
-    $('cb-save').hidden = !locked;   // nothing to save before there's a format
+    const last = step === STEPS.length - 1;
+    $('cb-next').hidden = last;
+    $('cb-save').hidden = !last;   // saving finishes the card: only on the last step
+    builder.classList.toggle('cb-reviewing', s.key === 'review');
     $('cb-stage-hint').textContent = stageHint();
     if (stepBar) { stepBar.fit(); stepBar.place(); }
 
-    if (s.key === 'format') {
-      renderFormats();
-    } else if (s.key === 'background') {
+    if (s.key === 'background') {
       setValue($('cb-bg-color'), design.background.color);
       markSwatches($('cb-swatches'), design.background.color);
       fillSlot($('cb-bg-slot'), design.background.image);
@@ -424,8 +358,6 @@
         const target = g.dataset.select === 'title' ? titleEl() : artEl();
         g.classList.toggle('cb-current', !!target && target.id === selected);
       });
-    } else {
-      renderReview();
     }
   }
 
@@ -444,39 +376,6 @@
   }
 
   // ── Steps ─────────────────────────────────────────────────────────────────
-  function rebuildSteps() {
-    const keys = STEPS.map(x => x.key).join();
-    STEPS = stepList();
-    if (STEPS.map(x => x.key).join() === keys) return;
-    step = Math.min(step, STEPS.length - 1);
-    visited.clear();
-    visited.add(step);
-    if (stepBar) stepBar.setSteps(STEPS, MAX_SLOTS);
-  }
-  // Next on the Format step: lock the chosen format in. A different one from
-  // before starts from its own layout, keeping the title's text.
-  // Saved at once, like the image slots, so a reload keeps it.
-  function lockFormat() {
-    if (chosenFormat !== design.format) {
-      const preset = (formatInfo(chosenFormat) || {}).preset;
-      if (preset) {
-        // The format's starting design (elements, and its own block, e.g. deck),
-        // keeping the title's text.
-        const oldTitle = (titleEl() || {}).text || (design.deck || {}).title || '';
-        const fresh = JSON.parse(JSON.stringify(preset));
-        design.elements = fresh.elements || [];
-        delete design.deck;
-        if (fresh.deck) design.deck = fresh.deck;
-        if (titleEl()) titleEl().text = oldTitle;
-        if (design.deck) design.deck.title = oldTitle.slice(0, config.deck.limits.title);
-      }
-      design.format = chosenFormat;
-      selected = null;
-      dirty = true;
-      save(true);
-    }
-    rebuildSteps();
-  }
   function goTo(n) {
     step = clamp(n, 0, STEPS.length - 1);
     visited.add(step);
@@ -488,19 +387,13 @@
     bar: $('cb-progress'),
     thumb: $('cb-progress-thumb'),
     steps: STEPS,
-    slots: MAX_SLOTS,
+    slots: STEPS.length,
     prefix: 'cb',
     current: () => step,
     onSelect: (i) => { if (i !== step) goTo(i); },
   });
   $('cb-back').addEventListener('click', () => goTo(step - 1));
-  $('cb-next').addEventListener('click', () => {
-    if (STEPS[step].key === 'format') {
-      if (!chosenFormat) return;
-      lockFormat();
-    }
-    goTo(step + 1);
-  });
+  $('cb-next').addEventListener('click', () => goTo(step + 1));
 
   // ── Selecting and dragging on the card ────────────────────────────────────
   svg.addEventListener('pointerdown', (evt) => {
@@ -742,7 +635,6 @@
     return request(url, body, isJson).then(result => {
       const { ok, data } = result;
       if (!ok && !data.saved) dirty = dirty || changed;
-      if (data.front_url) frontUrl = data.front_url;
       const title = $('cb-page-title');
       if (title && data.name) title.textContent = data.name;
       return result;
@@ -817,8 +709,9 @@
 
   // ── Saving ────────────────────────────────────────────────────────────────
   const saveBtn = $('cb-save');
-  // `quiet`: no "Saved." message (a save made for the user, e.g. locking a format).
-  function save(quiet = false) {
+  // Saving finishes: the card's page (config.done_url) once it's rendered.
+  let leaving = false;
+  function save() {
     if (saving) return;
     saving = true;
     saveBtn.disabled = true;
@@ -832,11 +725,14 @@
         alertBox('warning', [data.message]);
         return;
       }
-      if (!quiet) alertBox('success', [data.message || 'Saved.']);
-      render();
+      dirty = false;
+      leaving = true;
+      saveBtn.querySelector('span').textContent = 'Saved';
+      window.location.href = config.done_url;
     })).catch(() => {
       alertBox('danger', ["The save didn't reach the server: check your connection and try again."]);
     }).finally(() => {
+      if (leaving) return;   // the button stays as it is while the page goes
       saving = false;
       saveBtn.disabled = false;
       saveBtn.querySelector('span').textContent = 'Save';
@@ -987,6 +883,8 @@
     img.hidden = !up;
     customBtn.querySelector('.bi').hidden = !!up;
     customBtn.classList.toggle('cb-suit-empty', !up);
+    // Like the card: the bar's colour shows through the image's clear parts.
+    customBtn.style.backgroundColor = up ? CardDeck.barColor(d, deckCfg) : '';
     // The colour is a custom suit's own; an official suit's bar is its colour.
     dot.hidden = !custom;
     dot.style.background = CardDeck.barColor(d, deckCfg);
@@ -1001,6 +899,18 @@
     document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.type === d.type);
       btn.setAttribute('aria-checked', btn.dataset.type === d.type);
+    });
+
+    chipRow($('cb-deck-cost-row'), d.cost.join(), (row) => {
+      d.cost.forEach((cost, i) => {
+        const chip = button('cb-cost-chip', `Remove ${cost}`, iconOrMark(`cost/${cost}`, '?'));
+        chip.addEventListener('click', deckChange((dd) => { dd.cost.splice(i, 1); }));
+        row.appendChild(chip);
+      });
+    });
+    $('cb-deck-cost-count').textContent = `${d.cost.length} / ${deckCfg.limits.cost}`;
+    document.querySelectorAll('#cb-deck-cost-add [data-cost]').forEach(btn => {
+      btn.disabled = d.cost.length >= deckCfg.limits.cost;
     });
   }
 
@@ -1025,18 +935,6 @@
     $('cb-deck-text-overflow').hidden = !deckOverflow;
     setValue($('cb-deck-title'), d.title);
     setValue($('cb-deck-instruction'), d.instruction);
-
-    chipRow($('cb-deck-cost-row'), d.cost.join(), (row) => {
-      d.cost.forEach((cost, i) => {
-        const chip = button('cb-cost-chip', `Remove ${cost}`, iconOrMark(`cost/${cost}`, '?'));
-        chip.addEventListener('click', deckChange((dd) => { dd.cost.splice(i, 1); }));
-        row.appendChild(chip);
-      });
-    });
-    $('cb-deck-cost-count').textContent = `${d.cost.length} / ${deckCfg.limits.cost}`;
-    document.querySelectorAll('#cb-deck-cost-add [data-cost]').forEach(btn => {
-      btn.disabled = d.cost.length >= deckCfg.limits.cost;
-    });
 
     chipRow($('cb-deck-reward-row'), JSON.stringify(d.rewards), (row) => {
       d.rewards.forEach((r, i) => {

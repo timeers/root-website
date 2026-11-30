@@ -2579,32 +2579,69 @@ class ForgeCardBuilderTests(_ForgeCardBuilderBase):
         self.assertEqual(self._save(cb.default_design(title='No')).status_code, 403)
         self.assertEqual(self._upload().status_code, 403)
 
-    def test_deck_page_builder_buttons_are_for_testers(self):
+    def test_deck_page_chooser_is_for_testers(self):
         page = reverse('forge-deckgroup-detail', args=[self.group.pk])
-        entry_points = (reverse('forge-card-builder-new', args=[self.group.pk]),  # New card in builder
-                        reverse('forge-card-builder', args=[self.card.pk]),       # a card's builder link
-                        'id="edit-card-builder"')                                 # Open in the Card Builder
+        entry_points = ('id="cb-chooser"', 'data-cb-simple',
+                        f'data-card-chooser="{reverse("forge-card-builder-new", args=[self.group.pk])}"',
+                        f'data-builder-start="{reverse("forge-card-builder-start", args=[self.card.pk])}"',
+                        reverse('forge-card-builder', args=[self.card.pk]))
         response = self.client.get(page)
         self.assertEqual(response.status_code, 200)
         for entry in entry_points:
             self.assertContains(response, entry)
+        self.assertContains(response, 'data-builder-format=""')
+        self.assertNotContains(response, 'id="edit-card-builder"')
         Profile.objects.filter(pk=self.designer.pk).update(tester=False)
         response = self.client.get(page)
         self.assertEqual(response.status_code, 200)
         for entry in entry_points:
             self.assertNotContains(response, entry)
 
+    def test_deck_page_cards_zoom_and_header(self):
+        response = self.client.get(reverse('forge-deckgroup-detail', args=[self.group.pk]))
+        self.assertEqual(response.status_code, 200)
+        # Every card opens the zoom, even for an editor (its buttons don't).
+        self.assertContains(response, 'class="card p-3 text-center h-100 card-hover"')
+        self.assertContains(response, 'id="cardDetailModal"')
+        self.assertNotContains(response, 'id="copy-card-link-icon"')   # a draft has no public link
+        self.assertContains(response, 'deck-header-name">Ambush</h1>')
+        self.assertContains(response, 'id="edit-deck-btn"')
+
     def test_new_card_opens_in_the_builder(self):
-        response = self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
+        response = self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]), {'format': 'deck'})
         card = self.group.cards.exclude(pk=self.card.pk).get()
-        self.assertRedirects(response, reverse('forge-card-builder', args=[card.pk]), fetch_redirect_response=False)
+        builder = reverse('forge-card-builder', args=[card.pk])
+        self.assertRedirects(response, builder + '?new=1', fetch_redirect_response=False)
+        self.assertContains(self.client.get(builder + '?new=1'), '<span id="cb-page-title">New Card</span>')
+        self.assertContains(self.client.get(builder), '<span id="cb-page-title">Edit Card</span>')
         self.assertTrue(card.front_image)
+        self.assertEqual(card.design['format'], 'deck')
+        self.assertEqual((card.name, card.design['deck']['title']), ('', ''))
+
+    def test_new_card_needs_a_ready_format(self):
+        for data in ({}, {'format': 'nope'}, {'format': 'leader'}):
+            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]), data)
+        self.assertEqual(self.group.cards.count(), 1)
 
     def test_new_card_while_busy_makes_nothing(self):
         from .render_guard import RenderBusy
         with mock.patch('the_forge.card_views.render_slot', side_effect=RenderBusy):
-            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
+            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]), {'format': 'deck'})
         self.assertEqual(self.group.cards.count(), 1)
+
+    def test_start_gives_a_hand_made_card_a_format(self):
+        start = reverse('forge-card-builder-start', args=[self.card.pk])
+        self.assertContains(self.client.get(self.url), f'action="{start}"')   # the chooser, not the builder
+        front = self.card.front_image.name
+        self.assertRedirects(self.client.post(start, {'format': 'custom'}), self.url, fetch_redirect_response=False)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'custom')
+        self.assertEqual(self.card.front_image.name, front)
+        config = self.client.get(self.url).context['config']
+        self.assertEqual(config['done_url'],
+                         reverse('forge-deckgroup-detail', args=[self.group.pk]) + f'#card-{self.card.pk}')
+        Profile.objects.filter(pk=self.designer.pk).update(tester=False)
+        self.assertEqual(self.client.post(start, {'format': 'deck'}).status_code, 403)
 
     def test_sync_copies_the_design_and_its_images(self):
         key = self._built_card()

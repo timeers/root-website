@@ -1,0 +1,21 @@
+<form method="post" action="{{ action|default:'' }}" class="cb-chooser-list m-0">
+  <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+  {% if simple %}
+  <button type="button" class="cb-chooser-option" data-cb-simple>
+    <span class="cb-chooser-icon"><i class="bi bi-image"></i></span>
+    <span class="cb-chooser-text">
+      <span class="cb-chooser-name">Simple</span>
+      <span class="cb-chooser-hint">Upload a finished card image, with its name and tags.</span>
+    </span>
+  </button>
+  {% endif %}
+  {% for f in formats %}
+  <button type="submit" name="format" value="{{ f.key }}" class="cb-chooser-option" data-cb-format="{{ f.key }}">
+    <span class="cb-chooser-icon"><i class="bi {{ f.icon }}"></i></span>
+    <span class="cb-chooser-text">
+      <span class="cb-chooser-name">{{ f.label }}</span>
+      <span class="cb-chooser-hint">{{ f.hint }}</span>
+    </span>
+  </button>
+  {% endfor %}
+</form>

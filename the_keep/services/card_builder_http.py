@@ -24,7 +24,7 @@ from .card_builder import (MAX_BODY_BYTES, MAX_DESIGN_IMAGES, card_name, card_ta
                            image_payload, migrate_design, new_image_key, prepare_upload, referenced_keys,
                            refresh_card_image)
 
-NEW_CARD_TITLE = "New Card"
+FORMAT_LOCKED = "This card's format can't change: start a new card for another format."
 BUSY_MESSAGE = "The card renderer is busy. Your design is saved: press Save again in a moment."
 
 
@@ -68,6 +68,17 @@ def _stored_design(card, images):
     return design or default_design(title=card.name or '')
 
 
+def stored_format(card):
+    """The format the card was built in, or None (a hand-uploaded card)."""
+    return (card.design or {}).get('format') if isinstance(card.design, dict) else None
+
+
+def _format_error(card, design):
+    """An error when `design` would change the card's format (it's locked once set)."""
+    fmt = stored_format(card)
+    return FORMAT_LOCKED if fmt and design.get('format') != fmt else None
+
+
 def _sent_design(request, card, images):
     """(design, error): the page's current design, sent with an upload or removal
     (a `design` form field), cleaned; the stored one if the page didn't send it."""
@@ -80,7 +91,10 @@ def _sent_design(request, card, images):
         design, errors = clean_design(json.loads(raw), images)
     except (ValueError, TypeError):
         return None, "The design was malformed."
-    return (None, errors[0]) if errors else (design, None)
+    if errors:
+        return None, errors[0]
+    locked = _format_error(card, design)
+    return (None, locked) if locked else (design, None)
 
 
 def _is_deck(design):
@@ -134,6 +148,9 @@ def save_design(request, card):
     design, errors = clean_design(payload.get('design'), images)
     if errors:
         return JsonResponse({'saved': False, 'errors': errors}, status=400)
+    locked = _format_error(card, design)
+    if locked:
+        return JsonResponse({'saved': False, 'errors': [locked]}, status=400)
     if not _commit(card, design, images):
         return JsonResponse({'saved': True, 'rendered': False, 'message': BUSY_MESSAGE}, status=503)
     return JsonResponse({'saved': True, 'rendered': True, 'name': card.name or '',
@@ -193,11 +210,21 @@ def remove_image(request, card):
     return JsonResponse({'ok': True, 'slot': slot, 'name': card.name or '', 'front_url': _front_url(card)})
 
 
-def create_card(card_model, group):
-    """A new card in `group` with the default design, its front rendered so the
-    card is never saved without one. Run inside render_slot(); RenderBusy creates
-    nothing."""
-    card = card_model(group=group, name=NEW_CARD_TITLE, design=default_design(title=NEW_CARD_TITLE))
+def create_card(card_model, group, fmt):
+    """A new card in `group`, in format `fmt`, with no name or title (the user
+    adds one if they want), its front rendered so the card is never saved
+    without one. Run inside render_slot(); RenderBusy creates nothing."""
+    card = card_model(group=group, name='', design=default_design(fmt))
     with transaction.atomic():
         refresh_card_image(card, {})
     return card
+
+
+def start_card(card, fmt):
+    """Give a card without a format (a hand-uploaded one) format `fmt`, so the
+    builder can open it. Not rendered: its uploaded front stays until the first
+    save. A card that has a format keeps it."""
+    if stored_format(card):
+        return
+    card.design = default_design(fmt, title=card.name or '')
+    type(card).objects.filter(pk=card.pk).update(design=card.design)

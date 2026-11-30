@@ -1,0 +1,30 @@
+/* Deck pages (Keep and Forge): the header (includes/deck_header.html). */
+.deck-header {
+    position: relative; display: flex; flex-direction: row; align-items: center; gap: 1.5rem;
+    padding: 1.25rem 1.5rem;
+}
+.deck-header-back { flex: 0 0 auto; width: 110px; }
+.deck-header-back img, .deck-header-noback {
+    display: block; width: 100%; aspect-ratio: 5 / 7; object-fit: contain;
+    border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+}
+.deck-header-noback {
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bs-secondary-bg, #e9ecef); color: #adb5bd; font-size: 1.6rem; box-shadow: none;
+}
+.deck-header-text { min-width: 0; padding-right: 6.5rem; }   /* clear of the Edit Deck button */
+.deck-header-name {
+    font-family: 'Luminari', serif; font-size: 2.25rem; line-height: 1.15; margin: 0 0 .35rem;
+    overflow-wrap: anywhere;
+}
+.deck-header-subtitle { color: var(--bs-secondary-color, #6c757d); margin-bottom: .2rem; }
+.deck-header-count { font-size: 1.05rem; }
+.deck-header-count #actual-card-count { font-weight: 600; }
+.deck-header-edit { position: absolute; top: .9rem; right: .9rem; }
+@media (max-width: 575.98px) {
+    .deck-header { gap: 1rem; padding: 1rem; padding-top: 3.1rem; }
+    .deck-header-back { width: 76px; }
+    .deck-header-name { font-size: 1.6rem; }
+    .deck-header-text { padding-right: 0; }
+    .deck-header-edit { top: .7rem; right: .7rem; }
+}

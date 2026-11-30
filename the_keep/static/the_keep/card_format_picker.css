@@ -1,0 +1,20 @@
+/* The Card Builder's "what kind of card?" chooser (card_format_picker.html). */
+.cb-chooser-panel { max-width: 34rem; }
+.cb-chooser-list { display: flex; flex-direction: column; gap: .6rem; }
+.cb-chooser-option {
+    display: flex; align-items: center; gap: .85rem; width: 100%; text-align: left;
+    padding: .7rem .85rem; border: 1px solid var(--bs-border-color, #dee2e6); border-radius: .6rem;
+    background: var(--bs-body-bg, #fff); color: inherit;
+    transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease;
+}
+.cb-chooser-option:hover { transform: translateY(-1px); border-color: var(--bs-primary, #0d6efd); box-shadow: 0 3px 10px rgba(0, 0, 0, .08); }
+.cb-chooser-option:focus-visible { outline: none; border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 .2rem rgba(13, 110, 253, .25); }
+.cb-chooser-option:disabled { opacity: .6; pointer-events: none; }
+.cb-chooser-icon {
+    flex: 0 0 auto; width: 2.6rem; height: 2.6rem; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; font-size: 1.2rem;
+    background: var(--bs-secondary-bg, #e9ecef); color: var(--bs-primary, #0d6efd);
+}
+.cb-chooser-text { display: flex; flex-direction: column; min-width: 0; }
+.cb-chooser-name { font-family: 'Luminari', serif; font-size: 1.1rem; line-height: 1.2; }
+.cb-chooser-hint { font-size: .85rem; color: var(--bs-secondary-color, #6c757d); }

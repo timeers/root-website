@@ -60,7 +60,8 @@ FORGE_INLINE_IMAGES = {
     'fox_craft': static('pdf/inline/fox_craft.png'),
     'mouse_craft': static('pdf/inline/mouse_craft.png'),
     'rabbit_craft': static('pdf/inline/rabbit_craft.png'),
-    # 'wild_craft': static('pdf/inline/wild_craft.png'),
+    'wild_craft': static('pdf/inline/wild_craft.png'),
+    'frog_craft': static('pdf/inline/frog_craft.png'),
 
 
     # Draw cards
@@ -173,7 +174,8 @@ FORGE_PICKER_ORDER = [
     'fox_craft',
     'mouse_craft',
     'rabbit_craft',
-    # 'wild_craft',
+    'wild_craft',
+    # 'frog_craft',
 
 
     # Icons
