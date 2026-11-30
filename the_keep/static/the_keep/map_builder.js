@@ -2616,9 +2616,9 @@
     artStep.classList.toggle('d-none', step !== STEP_UPLOAD || !!config.readonly);
     // The art is there but the name isn't: show what's left.
     nameInput.classList.toggle('mb-missing', hasArt() && !hasName());
-    uploadButton.classList.toggle('mb-has-art', hasArt());
+    uploadButton.classList.toggle('is-art', hasArt());
     if (removeArtButton) removeArtButton.classList.toggle('d-none', !config.image);
-    const title = uploadButton.querySelector('.mb-upload-title');
+    const title = uploadButton.querySelector('.bu-upload-title');
     title.textContent = hasArt() ? title.dataset.replace : title.dataset.upload;
   }
 
@@ -2824,13 +2824,13 @@
     board.addEventListener('dragover', (evt) => {
       if (step !== STEP_UPLOAD || !evt.dataTransfer.types.includes('Files')) return;
       evt.preventDefault();
-      uploadButton.classList.add('mb-drop');
+      uploadButton.classList.add('is-drop');
     });
     board.addEventListener('dragleave', (evt) => {
-      if (!board.contains(evt.relatedTarget)) uploadButton.classList.remove('mb-drop');
+      if (!board.contains(evt.relatedTarget)) uploadButton.classList.remove('is-drop');
     });
     board.addEventListener('drop', (evt) => {
-      uploadButton.classList.remove('mb-drop');
+      uploadButton.classList.remove('is-drop');
       if (step !== STEP_UPLOAD) return;
       evt.preventDefault();
       pickArt(evt.dataTransfer.files[0]);

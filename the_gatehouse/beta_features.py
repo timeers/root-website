@@ -86,14 +86,15 @@ BETA_FEATURES = (
         icon='postcard',
         stage='new',
         summary=(
-            'Design card fronts visually, step by step, starting with the title and art, '
+            'Design card fronts right on the card, step by step (Layout, Text, Review), '
             'for deck cards in the Keep and cards in the Forge.'
         ),
         try_this=(
             'This feature will let you create a deck from scratch. Currently it is hooked up to edit cards page. '
             'Make a new card with "Add Card" on a deck, and pick a Card Builder template',
             'Press "Edit" on a card and pick a template to rebuild it in the Card Builder',
-            'Place and frame the card art',
+            'On Layout, click the suit circle, the crafting cost bar and the art box on the card itself',
+            'On Text, type the title and the effect straight onto the card, with icons from the toolbar',
         ),
         where='Open a deck in the Keep or the Forge, then use its Add Card button or a card\'s Edit button.',
         url_names=(

@@ -1,6 +1,6 @@
 # Card Builder
 
-A step-by-step editor for laying out a card's front: a title, a background (a colour or an image) and art. Saving renders a poker-size card image, the same way the Forge's setup cards are made. It works on the Keep's `Card` and the Forge's `ForgedCard`.
+A step-by-step editor for laying out a card's front, with each step's controls on the card itself (as in the Map Builder). Saving renders a poker-size card image, the same way the Forge's setup cards are made. It works on the Keep's `Card` and the Forge's `ForgedCard`.
 
 **Status:** tester beta. Every view uses `tester_onboard_required` (pages) or `tester_required` (fetch endpoints), and every button that opens the builder is wrapped in `{% if user.profile.tester %}`.
 
@@ -14,6 +14,8 @@ A step-by-step editor for laying out a card's front: a title, a background (a co
 | Forge views (`forge/card/<pk>/build/...`, `forge/deck/<pk>/build-card/`) | `the_forge/card_views.py` |
 | Page markup (shared) | `the_keep/templates/the_keep/includes/card_builder.html` |
 | Editor script / styles | `the_keep/static/the_keep/card_builder.js`, `card_builder.css` |
+| Text typed on the card (mini toolbar, icon picker) | `the_keep/static/the_keep/card_text_editor.js` |
+| Shared with the Map Builder: upload box, red ×, popover, choice row, step card | `the_keep/static/the_keep/builder_ui.css`, `includes/builder_upload.html`, `includes/builder_step_card.html` |
 | Step progress bar (shared with the Map Builder) | `the_keep/static/the_keep/step_progress.js` |
 | "What kind of card?" chooser (deck pages) | `the_keep/templatetags/card_builder_tags.py` (`{% card_chooser %}`), `includes/card_format_picker.html`, `card_format_picker.js` / `.css` |
 
@@ -31,11 +33,31 @@ A card's format is chosen on the deck page, before the builder opens, and is fix
 
 ## Steps
 
-Each format in `FORMATS` lists its steps (`steps`, e.g. Custom: `background`, `content`, `review`), and can rename them (`labels`). The builder opens on the first; the track has exactly that many slots.
+Every format has the same three steps (`FORMATS` `steps`: `layout`, `text`, `review`); `card_builder.js` `STEP_INFO` names them and holds each one's explanation per format.
 
-- The current step's title sits centred above the card and the panel, as in the Map Builder; the panel keeps the step's hint.
+- **The card carries the controls.** `#cb-ui` is an HTML layer over the SVG; each control is a `.cb-ctl` for one step (`data-step`), placed in card fractions. Its font size is one card point in pixels, so sizes in `em` are card points and everything scales with the card.
+  - A Deck card's controls are placed from its display list's `anchors` (`CardDeck.displayList(...).anchors`, JS only): the suit circle, the box, the title, the text, the rewards and their instruction, and the top-board costs, including the empty ones that draw nothing. So they follow `LAYOUT` exactly.
+  - A Custom card's are placed from its elements (the art's rect, the title's baseline and fitted size).
+- **Layout.**
+  - Both formats: the art upload box (`builder_upload.html`); its red × clears the art.
+  - Deck:
+    - the suit circle opens a popover (`.bu-pop`) of the five suits, the custom suit (once it has an image) and Upload, which replaces the custom suit's image (the `suit` slot);
+    - the custom suit's colour dot sits at the circle's bottom left and opens the colour popover;
+    - the crafting cost bar under the top bar: the red crafting-off icon clears every cost, the others add one (up to 4), and each cost on the card's top board has a red × to remove it;
+    - the Instant / Persistent pill, above the box with a cost and below it without.
+  - Custom: the placed art. Click its empty frame to upload, drag it to move it and drag a corner to resize it; its × removes it.
+- **Text.** Text is typed on the card in `contenteditable` fields (`card_text_editor.js`), in the card's own faces and sizes, sized from the layout. Not focused, a field shows only its dashed outline over the drawn text. Focused, its own text shows and the SVG text is hidden.
+  - Deck:
+    - the title, in the top bar without a cost and at the box's top with one;
+    - the Effect / Reward pill above the box;
+    - the effect, with the Forge faction editor's tools: a Bold / Italic / Bold Italic mini toolbar (in the pill's place while typing) and the inline icon picker, a popover under the field on desktop and a bar pinned above the keyboard on phones (`visualViewport`);
+    - or the rewards: "+" (before the rewards, or the instruction) opens the reward popover, each reward has a red ×, and victory points have up/down arrows (−9…+9, skipping 0);
+    - the instruction, also typed in place.
+  - Custom: the title, with a floating bar (font, colour presets and any colour, size) and a grip to drag it up or down.
+- **Step cards.** Each step's explanation opens by itself on its first visit while `config.show_intros` is true (`not profile.card_builder_onboard`); the "i" button beside the step title always opens it. `card_builder_http.save_design` sets `card_builder_onboard` on the user's first rendered save.
 - **Save** is only on the last step (Review). A save that renders goes to the card's page (`config.done_url`: `Card.get_absolute_url`, the Keep deck page with the card highlighted; `ForgedCard.get_absolute_url`, the Forge deck page at `#card-<pk>`). A failed or busy save stays on the page with its message.
-- **Review** shows the card's image as it was when the page opened (fetched into memory at load, since uploads redraw and replace the stored front as you go), then `>`, then the live preview of the new design. There is no other summary: the preview is the review.
+- **Review** shows the card's image as it was when the page opened (fetched into memory at load, since uploads redraw and replace the stored front as you go), then `>`, then the live preview of the new design (without its controls).
+- **Art** always covers the card, centred. There's no background colour: a card without art is grey (`DEFAULT_BACKGROUND`, the Map Builder's `MAP_BLANK`), and `clean_design` forces both.
 
 ## Storage
 
@@ -56,7 +78,7 @@ The fingerprint hashes image keys and `sha`, not file paths. A publish or clone 
 
 ```json
 {"v": 1, "format": "custom",
- "background": {"color": "#e8dcc0", "image": null},
+ "background": {"color": "#808080", "image": null, "offset": 0.5},
  "elements": [
    {"id": "art", "type": "image", "image": "a1b2c3d4", "x": 0.08, "y": 0.16, "w": 0.84},
    {"id": "title", "type": "text", "role": "title", "text": "Card Name",
@@ -70,7 +92,7 @@ The fingerprint hashes image keys and `sha`, not file paths. A publish or clone 
   - It may hang off the card, where it's trimmed, but some of it always stays on the card.
   - The editor draws the selection's handles past the card's edge, so art that hangs off can still be resized.
   - Earlier drafts stored art as a cropped `box`. `migrate_design` turns that into `x`, `y`, `w`.
-- **Background image** is scaled to cover the whole card, so it overhangs on one axis only: a wider image left/right, a taller one up/down. On the Background (Art) step, dragging the card slides it along that axis only. `background.offset` places it along that axis: 0 lines up its left/top edge with the card's, 1 its right/bottom edge, and 0.5 (the default, and the value after each new upload) centres it.
+- **Background image** is scaled to cover the whole card, so it overhangs on one axis only (a wider image left/right, a taller one up/down), and is centred: `background.offset` is always 0.5 and `background.color` always `DEFAULT_BACKGROUND` (grey), which shows when there's no image.
 - **Text** is centred horizontally. `y` is the baseline.
 - **Elements** are drawn in list order, bottom to top.
 - **Title text** syncs to the card's `name` on save. A blank title leaves the name alone.
@@ -136,10 +158,9 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 - **name:** the title;
 - **tags:** the suit's tag (none for a custom suit), plus `Dominance` for a card with no cost and "Dominance" in its title. A custom-suit Dominance card is tagged just `["Dominance"]`, so TTS writes no suit and Discord colours its embed grey.
 
-**Custom suit circle:** the uploaded image is cover-fitted and clipped to the circle, with a white ring (`LAYOUT['circle_ring']`). With no image yet, the circle is filled with the custom colour. A custom suit uses the bird board for its cost (`SIDE_BOARD_SUIT`).
-- In the Card step, the picker's custom circle draws the same ring at the same share of its width, so it shows the same crop as the card.
-- Clicking it (once it has an image) opens the image options: upload a new image, or remove it.
-- Its colour dot opens only the colours: the suit colours, and any colour.
+**Custom suit circle:** the uploaded image is cover-fitted and clipped to the circle over the top bar's colour (which shows through its clear parts), with a white ring (`LAYOUT['circle_ring']`). With no image yet, the circle is filled with the custom colour. A custom suit uses the bird board for its cost (`SIDE_BOARD_SUIT`).
+- In the suit popover, the custom suit is picked like the others, and Upload replaces its image.
+- Its colour dot (on the card, at the circle's bottom left) opens only the colours: the suit colours, and any colour.
 
 **Layout:** `card_deck.display_list` turns the design into positioned pieces: rects, images, single lines of text, and wrapped paragraphs.
 - `CardDeck.displayList` builds the same list in the browser from the same `LAYOUT` numbers (sent in `config.deck`).
@@ -177,7 +198,7 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 **Tuning the cost icons.** Edit these constants at the top of `card_deck.py`; the preview reads them too.
 - `SIDE_COST_STAGGER`: where the icons sit on the bottom-left board for each count, 1–4. Each entry is a list of (x, y) centres as fractions of the board.
 - `SIDE_COST_ICON`: the one icon size, as a fraction of the board's width.
-- `TOP_COST_PAD`, `TOP_COST_ICON` and `TOP_COST_DY`: the top board's inset, icon size and vertical nudge.
+- `TOP_COST_BOARD_H` and `TOP_COST_ICON`: the top board's height and its icons' size, in points, the same for every cost count (the board's width follows its art's shape). `TOP_COST_PAD` and `TOP_COST_DY`: the icons' inset (share of the board's width) and vertical nudge (share of its height).
 
 ## Printed card sheets
 

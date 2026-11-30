@@ -2216,7 +2216,10 @@ class ForgedMapPathsTests(TestCase):
     def test_the_builder_page_has_the_paths_step(self):
         html = self.client.get(reverse('forge-map-create')).content.decode()
         for marker in ('id="mb-path-mode"', 'id="mb-draw-kind"', 'id="mb-pop-kind"', 'id="mb-remove-art"',
-                       '"paths_step": true', 'background: #808080'):
+                       '"paths_step": true', 'background: #808080',
+                       # The shared upload box: its red × clears the art (builder_ui.css).
+                       'bu-upload-clear', 'without art, your map is printed on a grey background',
+                       'the_keep/builder_ui.css'):
             self.assertIn(marker, html)
         draft = self._create()
         html = self.client.get(reverse('forge-map-builder', args=[draft.pk])).content.decode()
@@ -2596,6 +2599,13 @@ class ForgeCardBuilderTests(_ForgeCardBuilderBase):
         self.assertEqual(response.status_code, 200)
         for entry in entry_points:
             self.assertNotContains(response, entry)
+
+    def test_first_saved_card_stops_the_step_cards(self):
+        self.client.post(reverse('forge-card-builder-start', args=[self.card.pk]), {'format': 'custom'})
+        self.assertTrue(self.client.get(self.url).context['config']['show_intros'])
+        self.assertEqual(self._save(cb.default_design('custom', title='Fox')).status_code, 200)
+        self.assertTrue(Profile.objects.get(pk=self.designer.pk).card_builder_onboard)
+        self.assertFalse(self.client.get(self.url).context['config']['show_intros'])
 
     def test_deck_page_cards_zoom_and_header(self):
         response = self.client.get(reverse('forge-deckgroup-detail', args=[self.group.pk]))

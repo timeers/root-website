@@ -7,15 +7,17 @@
    fitted_size: change them in both places. Save sends the design; the server
    cleans it, renders the real front (ReportLab) and stores it.
 
-   The card's SVG nodes are made once and then only updated, so dragging never
-   reloads an image (no flicker). Art is placed whole, like a FactionSheet's
-   character images: drag it to move it, drag a corner to scale it (its shape
-   kept); the card's edge trims whatever hangs off.
+   Each step's controls sit over the card (#cb-ui), as in the Map Builder: the
+   suit circle, the crafting cost, the art and the type on Layout; the title and
+   the box's text or rewards, typed on the card in its own faces, on Text. They're
+   placed from the layout itself (a Deck card's display list anchors, card_deck.js;
+   a Custom card's elements), so they follow it exactly. 1em in #cb-ui is one point
+   of the card, so the controls scale with it.
 
-   Each image slot (background, art) holds one image, changed on the server at
-   once: an upload (upload_url) puts the image in the card's saved design and
-   deletes the one it replaces; Remove (remove_url) empties the slot. So a reload
-   shows what's in each slot, and only those images are stored. */
+   Each image slot (background, art, a Deck card's custom suit, its image
+   rewards) is changed on the server at once: an upload (upload_url) puts the
+   image in the card's saved design and deletes the one it replaces; a removal
+   (remove_url) empties the slot. So a reload shows what's in each slot. */
 (function () {
   'use strict';
 
@@ -26,44 +28,76 @@
   const LIMITS = config.limits;
   const SVGNS = 'http://www.w3.org/2000/svg';
   const FONT_FAMILY = { 'Luminari': 'cb-luminari', 'Baskerville': 'cb-baskerville', 'Baskerville-Bold': 'cb-baskerville-bold' };
-  const ART_DEFAULT = { x: 0.08, y: 0.16, w: 0.84 };   // card_builder._custom_elements
   const ART_KEEP_ON = 0.05;     // art can hang off the card, but this much stays on
   const NUDGE = 0.005;          // arrow keys, card fraction
+  // The red ×'s drawing: includes/builder_x.html, the same markup.
+  const X_SVG = '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle class="bu-x-ring" cx="16" cy="16" r="17"/>'
+    + '<circle class="bu-x-disc" cx="16" cy="16" r="15"/><path class="bu-x-cross" d="M12 12 L20 20 M20 12 L12 20"/></svg>';
 
   let design = JSON.parse(JSON.stringify(config.design));
   const images = {};
   config.images.forEach(img => { images[img.key] = img; });
+  const FORMAT = design.format;
 
-  let selected = null;          // an element id
+  let selected = null;          // the Custom art's id, while it's selected
   let drag = null;
   let dirty = false;
   let saving = false;
-  let uploadTarget = null;      // 'background' | an image element id: where the next upload goes
+  let uploadTarget = null;      // where the next upload goes: a slot
+  let editingKey = null;        // the text being typed on the card (its SVG text is hidden)
 
-  // Steps: the card's format (chosen on the deck page, and fixed once set)
-  // decides them (card_builder.FORMATS `steps`, and its `labels`).
+  // ── Steps ─────────────────────────────────────────────────────────────────
+  // card_builder.FORMATS gives each format its steps; these name and explain
+  // them. `info` is the step's card (opened on a first visit, and by the "i").
   const STEP_INFO = {
-    background: { name: 'Background', heading: 'Background',
-                  hint: 'A colour or an image to fill the card behind everything else.' },
-    content: { name: 'Title & Art', short: 'Title', heading: 'Title & Art',
-               hint: 'Name the card and add art. Drag them on the card to place them.' },
-    card: { name: 'Card', heading: 'Suit, Type and Crafting',
-            hint: "The card's suit, whether it's an instant or persistent card, and what it costs to craft." },
-    text: { name: 'Text', heading: 'Text',
-            hint: "What the card says. Long text shrinks to fit its box." },
-    review: { name: 'Review', heading: 'Review and Save',
-              hint: "Your card as it is now, and as it will be. Save to render it and go back to the card; you can change it again any time." },
+    layout: {
+      name: 'Layout', heading: 'Layout',
+      info: {
+        deck: 'Click the suit circle to pick the card\'s suit, or upload your own (its dot sets the top bar\'s colour). '
+          + 'Add crafting costs from the bar on the right: the red icon clears them, and a cost\'s × removes it. '
+          + 'Upload art in the middle: it fills the card, and without it the card is grey. '
+          + 'Then choose Instant or Persistent.',
+        custom: 'Upload art for the whole card in the box (without it the card is grey). '
+          + 'Place a piece of art over it: click its frame to upload, drag it to move it and drag a corner to resize it; its × removes it.',
+      },
+      hint: { deck: 'Click the suit, the crafting cost or the art to change them.',
+              custom: 'Drag the art to move it; drag a corner to resize it.' },
+    },
+    text: {
+      name: 'Text', heading: 'Text',
+      info: {
+        deck: 'Click the title or the box to type on the card, in the card\'s own fonts. '
+          + 'The switch above the box chooses an Effect (rules text: bold, italics and icons from the toolbar) '
+          + 'or a Reward: + adds one, × removes one, the arrows change victory points, and the instruction beside them can be edited too. '
+          + 'Long text shrinks to fit its box.',
+        custom: 'Click the title to type it on the card. Pick its font, colour and size from the bar above it, '
+          + 'and drag the grip to move it up or down.',
+      },
+      hint: { deck: 'Click the title or the box to type on the card.',
+              custom: 'Click the title to type it; drag the grip to move it.' },
+    },
+    review: {
+      name: 'Review', heading: 'Review and Save',
+      info: 'Your card as it is now, and as it will be. Save to render it and go back to the card; '
+        + 'you can change it again any time.',
+      hint: '',
+    },
   };
-  const formatInfo = (key) => config.formats.find(f => f.key === key);
-  const fmtInfo = formatInfo(design.format) || {};
-  const STEPS = (fmtInfo.steps || []).map(k => ({ key: k, ...STEP_INFO[k], ...((fmtInfo.labels || {})[k] || {}) }));
+  const pick = (v) => (v && typeof v === 'object' ? v[FORMAT] || '' : v || '');
+  const fmtInfo = config.formats.find(f => f.key === FORMAT) || {};
+  const STEPS = (fmtInfo.steps || []).map(k => ({
+    key: k, name: STEP_INFO[k].name, heading: STEP_INFO[k].heading, info: pick(STEP_INFO[k].info), hint: pick(STEP_INFO[k].hint),
+  }));
   let step = 0;
-  const editing = () => STEPS[step] && STEPS[step].key === 'content';   // things on the card can be selected and dragged
+  const stepKey = () => STEPS[step] && STEPS[step].key;
+  // The Custom art can be selected and dragged on Layout.
+  const editing = () => FORMAT !== 'deck' && stepKey() === 'layout';
   const visited = new Set([0]);
 
   const $ = (id) => document.getElementById(id);
   const svg = $('cb-svg'), content = $('cb-content'), overlay = $('cb-overlay');
   const builder = document.querySelector('.cb-builder');
+  const stage = $('cb-stage'), wrap = $('cb-card-wrap'), ui = $('cb-ui');
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   function el(tag, attrs, parent) {
@@ -83,6 +117,19 @@
   const element = (id) => design.elements.find(e => e.id === id);
   const titleEl = () => design.elements.find(e => e.type === 'text' && e.role === 'title');
   const artEl = () => design.elements.find(e => e.type === 'image');
+  const isDeck = () => FORMAT === 'deck' && !!design.deck;
+  function button(className, title, html) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    if (html) btn.innerHTML = html;
+    return btn;
+  }
+  function xButton(title) {
+    return button('bu-x bu-x-sm cb-mark-x', title, X_SVG);
+  }
 
   // Mirrors card_builder.art_rect: [x, y, w, h] in points, height from the
   // image's shape (the empty frame's shape when there's no image yet).
@@ -92,24 +139,13 @@
     const w = e.w * W;
     return [e.x * W, e.y * H, w, w * aspect];
   }
-  // Mirrors card_builder.cover_rect: the background image, covering the card.
-  // It overhangs on one axis only, and `offset` (0-1) places it along that axis.
-  function coverRect(iw, ih, offset) {
+  // Mirrors card_builder.cover_rect: the background image covering the card,
+  // centred (the overhang trimmed equally each side).
+  function coverRect(iw, ih) {
     const scale = Math.max(W / iw, H / ih);
     const dw = iw * scale, dh = ih * scale;
-    return [(W - dw) * offset, (H - dh) * offset, dw, dh];
+    return [(W - dw) / 2, (H - dh) / 2, dw, dh];
   }
-  // The axis the background image can slide along, and how far (points):
-  // {axis: 'x' | 'y', spare} or null when it fits the card exactly (or there's none).
-  function bgSlide() {
-    const bg = images[design.background.image];
-    if (!bg) return null;
-    const [, , dw, dh] = coverRect(bg.width, bg.height, 0.5);
-    if (dw - W > 0.5) return { axis: 'x', spare: dw - W };
-    if (dh - H > 0.5) return { axis: 'y', spare: dh - H };
-    return null;
-  }
-  const onBackgroundStep = () => STEPS[step] && STEPS[step].key === 'background';
   // Mirrors card_builder.fitted_size: shrink to fit the card's width. Width is
   // linear in size (no kerning), so one measurement gives the fit.
   function fittedSize(textNode, size) {
@@ -138,8 +174,8 @@
   const nodes = {};             // element id -> {root, ...parts}
   const deckLayer = el('g', { id: 'cb-deck' }, content);
   const deckRenderer = new CardDeck.Renderer(deckLayer, config.deck);
-  const isDeck = () => design.format === 'deck' && !!design.deck;
-  let deckOverflow = false;     // the card's text is too long for its box (card_text overflow)
+  let anchors = null;           // the Deck card's anchors (card_deck.js displayList)
+  let deckOverflow = false;     // the card's text is too long for its box
 
   function placeImage(node, img, rect) {
     if (!img) {
@@ -156,7 +192,7 @@
       const image = el('image', { preserveAspectRatio: 'none' }, root);
       const frame = el('rect', { class: 'cb-placeholder' }, root);
       const label = el('text', { class: 'cb-placeholder-label' }, root);
-      label.textContent = 'Art: upload or drop an image';
+      label.textContent = 'Art: click or drop an image';
       const hit = el('rect', { class: 'cb-hit', 'data-id': e.id, 'data-part': 'body' }, root);
       return { root, image, frame, label, hit };
     }
@@ -177,28 +213,22 @@
       setAttrs(node.hit, { x: r[0], y: r[1], width: r[2], height: r[3] });
       node.root.style.display = img || editing() ? '' : 'none';
     } else if (e.type === 'text') {
-      const empty = !e.text;
-      node.root.style.display = empty && !editing() ? 'none' : '';
       setAttrs(node.root, {
         x: W / 2, y: e.y * H, fill: e.color, 'font-size': e.size,
-        'font-family': FONT_FAMILY[e.font] || FONT_FAMILY.Luminari,
-        class: `cb-text${empty ? ' cb-empty-text' : ''}`,
+        'font-family': FONT_FAMILY[e.font] || FONT_FAMILY.Luminari, class: 'cb-text',
       });
-      const text = empty ? 'Card title' : e.text;
-      if (node.root.textContent !== text) node.root.textContent = text;
-      e._fitted = fittedSize(node.root, e.size);
+      if (node.root.textContent !== e.text) node.root.textContent = e.text;
+      e._fitted = e.text ? fittedSize(node.root, e.size) : e.size;
       setAttrs(node.root, { 'font-size': e._fitted });
+      // Typed on the card: the field shows the text instead.
+      node.root.style.visibility = editingKey === 'custom-title' ? 'hidden' : '';
     }
   }
 
   function drawCard() {
     setAttrs(bgRect, { fill: design.background.color });
     const bg = images[design.background.image];
-    placeImage(bgImage, bg, bg && coverRect(bg.width, bg.height, design.background.offset ?? 0.5));
-    // On the background step the whole card slides the background image.
-    const slide = onBackgroundStep() && bgSlide();
-    svg.classList.toggle('cb-slide-x', !!slide && slide.axis === 'x');
-    svg.classList.toggle('cb-slide-y', !!slide && slide.axis === 'y');
+    placeImage(bgImage, bg, bg && coverRect(bg.width, bg.height));
 
     let before = bgImage;
     const ids = new Set();
@@ -216,9 +246,14 @@
     if (deckLayer.parentNode !== content || content.lastChild !== deckLayer) content.appendChild(deckLayer);
     if (isDeck()) {
       const pieces = CardDeck.displayList(design, images, W, H, config.deck);
+      anchors = pieces.anchors;
       deckOverflow = pieces.some(p => p.t === 'para' && p.laid.overflow);
       deckRenderer.render(pieces, images);
+      // The text being typed on the card is shown by its field, not the drawing.
+      const hidden = { 'deck-title': ['title', 'bar-title'], 'deck-text': ['text'], 'deck-instruction': ['instruction'] }[editingKey] || [];
+      deckRenderer.nodes.forEach((node, key) => { node.style.visibility = hidden.includes(key) ? 'hidden' : ''; });
     } else {
+      anchors = null;
       deckOverflow = false;
       deckRenderer.clear();
     }
@@ -229,92 +264,584 @@
     el('circle', { cx: x, cy: y, r: 6, class: 'cb-handle-hit', 'data-id': id, 'data-part': part }, overlay);
   }
 
+  // The Custom art's outline and corner handles, while it's selected.
   function drawSelection() {
     overlay.textContent = '';
     const e = selected && element(selected);
-    if (!e || !editing()) return;
-    if (e.type === 'image') {
-      const [x, y, w, h] = artRect(e);
-      el('rect', { x, y, width: w, height: h, class: 'cb-outline' }, overlay);
-      handle(x, y, e.id, 'nw');
-      handle(x + w, y, e.id, 'ne');
-      handle(x, y + h, e.id, 'sw');
-      handle(x + w, y + h, e.id, 'se');
-    } else if (e.type === 'text') {
-      const node = nodes[e.id] && nodes[e.id].root;
-      if (!node) return;
-      const b = node.getBBox();
-      const pad = 1.5;
-      el('rect', { x: b.x - pad, y: b.y - pad, width: b.width + 2 * pad, height: b.height + 2 * pad,
-                   class: 'cb-outline' }, overlay);
-      handle(b.x + b.width + pad, b.y + b.height + pad, e.id, 'size');
-    }
+    if (!e || !editing() || e.type !== 'image' || !images[e.image]) return;
+    const [x, y, w, h] = artRect(e);
+    el('rect', { x, y, width: w, height: h, class: 'cb-outline' }, overlay);
+    handle(x, y, e.id, 'nw');
+    handle(x + w, y, e.id, 'ne');
+    handle(x, y + h, e.id, 'sw');
+    handle(x + w, y + h, e.id, 'se');
   }
 
-  // The card and its selection; the panel too unless mid-drag.
-  function render(panel = true) {
+  // The card, its selection and the step's controls.
+  function render() {
     drawCard();
     drawSelection();
-    if (panel) updatePanel();
-    else updateTitleSize();
+    renderUI();
   }
 
-  // ── Panel ─────────────────────────────────────────────────────────────────
-  function setValue(input, value) {
-    if (document.activeElement !== input && input.value !== String(value)) input.value = value;
+  // ── Controls over the card ────────────────────────────────────────────────
+  let scale = 1;                 // pixels per card point
+  const pct = (v, of) => `${(v / of * 100).toFixed(3)}%`;
+  // Place a control in card points (x, y the top left; w, h optional).
+  function place(node, x, y, w, h) {
+    node.style.left = pct(x, W);
+    node.style.top = pct(y, H);
+    node.style.width = w === undefined ? '' : pct(w, W);
+    node.style.height = h === undefined ? '' : pct(h, H);
+  }
+  // A control's own height or width, in card points.
+  const ptH = (node) => node.offsetHeight / scale;
+  const ptW = (node) => node.offsetWidth / scale;
+  function show(node, on) {
+    if (node) node.classList.toggle('cb-on', !!on);
+  }
+  // Rebuilt only when what it shows changes.
+  function rebuild(node, sig, build) {
+    if (node.dataset.sig === sig) return;
+    node.dataset.sig = sig;
+    node.textContent = '';
+    build(node);
   }
 
-  function fillSlot(slot, key) {
-    const img = images[key];
-    slot.classList.toggle('cb-filled', !!img);
-    const thumb = slot.querySelector('.cb-slot-thumb');
-    if ((thumb.dataset.key || '') !== (img ? key : '')) {
-      thumb.dataset.key = img ? key : '';
-      thumb.style.backgroundImage = img ? `url("${img.url}")` : '';
+  function renderUI() {
+    scale = wrap.clientWidth / W || 1;
+    ui.style.fontSize = `${scale}px`;
+    wrap.classList.toggle('cb-small', wrap.clientWidth < 380);
+    const key = stepKey();
+    ui.querySelectorAll('.cb-ctl').forEach(node => show(node, false));
+    ui.dataset.editing = editingKey || '';
+    renderArtBox(key);
+    if (isDeck()) {
+      if (key === 'layout') renderDeckLayout();
+      if (key === 'text') renderDeckText();
+    } else {
+      if (key === 'layout') renderCustomLayout();
+      if (key === 'text') renderCustomText();
     }
-    slot.querySelector('.cb-slot-upload span').textContent = img ? 'Replace' : 'Upload';
+    if (popFor && !popFor.isConnected) closePop();
+    updateChrome();
   }
 
-  // Review shows the card's image as it was when the page opened beside the
-  // preview. Uploads redraw (and replace) the stored image as you go, so the
-  // original is fetched now and kept in memory.
-  (function loadOldImage() {
-    const img = $('cb-old-img'), empty = $('cb-old-empty');
-    const show = (url) => { img.hidden = !url; empty.hidden = !!url; if (url) img.src = url; };
-    show(null);
-    if (!config.front_url) return;
-    fetch(config.front_url, { credentials: 'same-origin' })
-      .then(r => (r.ok ? r.blob() : Promise.reject()))
-      .then(blob => show(URL.createObjectURL(blob)), () => show(config.front_url));
-  })();
-
-  function stageHint() {
-    if (onBackgroundStep()) {
-      const slide = bgSlide();
-      if (slide) return `Drag the background ${slide.axis === 'x' ? 'left or right' : 'up or down'} to position it.`;
-      return 'The preview of your card.';
+  // The art box (Layout, both formats): the background art, covering the card.
+  const upload = $('cb-upload'), clearArt = $('cb-remove-art');
+  function renderArtBox(key) {
+    const box = $('cb-art-box');
+    if (key !== 'layout') return;
+    let top, bottom;
+    if (isDeck()) {
+      const a = anchors;
+      top = Math.max(a.circle.cy + a.circle.r, a.bar.h) + 0.05 * H;
+      bottom = a.box.y - (design.deck.cost.length ? 0.08 : 0.035) * H;
+      if (bottom - top < 0.16 * H) top = bottom - 0.16 * H;
+    } else {
+      top = 0.67 * H;
+      bottom = 0.95 * H;
     }
-    if (!editing()) return 'The preview of your card.';
-    const e = selected && element(selected);
-    if (e && e.type === 'text') return 'Drag the title up or down; drag its corner to resize it.';
-    if (e && e.type === 'image') return 'Drag the art to move it; drag a corner to resize it.';
-    return 'Click the title or the art to adjust it.';
+    place(box, 0.08 * W, top, 0.84 * W, bottom - top);
+    show(box, true);
+    const has = !!images[design.background.image];
+    upload.classList.toggle('is-art', has);
+    const title = upload.querySelector('.bu-upload-title');
+    title.textContent = has ? title.dataset.replace : title.dataset.upload;
+    clearArt.classList.toggle('d-none', !has);
   }
 
-  function updateTitleSize() {
+  // ── Deck: Layout ──────────────────────────────────────────────────────────
+  const deckCfg = config.deck;
+  const assetUrl = (name) => (deckCfg.assets[name] || {}).url;
+  function deckChange(fn) {
+    return (evt) => {
+      if (!isDeck()) return;
+      fn(design.deck, evt);
+      dirty = true;
+      render();
+    };
+  }
+
+  function renderDeckLayout() {
+    const d = design.deck, a = anchors;
+    // The suit circle, and the custom suit's colour dot at its bottom left.
+    const hit = $('cb-suit-hit'), dot = $('cb-suit-dot');
+    place(hit, a.circle.cx - a.circle.r, a.circle.cy - a.circle.r, 2 * a.circle.r, 2 * a.circle.r);
+    show(hit, true);
+    if (d.suit === 'custom') {
+      const r = a.circle.r;
+      place(dot, a.circle.cx - r * 0.78 - 11 / scale, a.circle.cy + r * 0.62 - 11 / scale);
+      dot.style.background = CardDeck.barColor(d, deckCfg);
+      show(dot, true);
+    }
+    // The crafting cost bar, under the top bar on the right.
+    const bar = $('cb-cost-bar');
+    show(bar, true);
+    bar.style.left = '';
+    bar.style.right = '3%';
+    bar.style.top = pct(a.bar.h + 4, H);
+    const full = d.cost.length >= deckCfg.limits.cost;
+    bar.querySelectorAll('[data-cost]').forEach(btn => { btn.disabled = full; });
+    $('cb-cost-clear').disabled = !d.cost.length;
+    // A × on each cost on the card's top board.
+    const marks = $('cb-cost-marks');
+    show(marks, true);
+    rebuild(marks, `${a.costs.map(c => [c.x, c.y, c.s].map(v => v.toFixed(2)).join()).join('|')}`, (node) => {
+      a.costs.forEach((c, i) => {
+        const x = xButton(`Remove ${d.cost[i]}`);
+        x.style.left = pct(c.x + c.s, W);
+        x.style.top = pct(c.y, H);
+        x.style.transform = 'translate(-60%, -40%)';
+        x.addEventListener('click', deckChange((dd) => { dd.cost.splice(i, 1); }));
+        node.appendChild(x);
+      });
+    });
+    // Instant or persistent: above the box with a cost, below it without
+    // (the box sits higher then).
+    const type = $('cb-type');
+    show(type, true);
+    type.querySelectorAll('[data-type]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.type === d.type);
+      btn.setAttribute('aria-checked', btn.dataset.type === d.type);
+    });
+    const tw = ptW(type), th = ptH(type);
+    const ty = d.cost.length ? a.box.y - th - 3 : a.box.y + a.box.h + 3;
+    place(type, a.box.x + a.box.w / 2 - tw / 2, ty);
+  }
+
+  // The crafting cost bar's buttons, made once.
+  if (isDeck()) {
+    const bar = $('cb-cost-bar');
+    for (const cost of deckCfg.costs) {
+      const url = assetUrl(`cost/${cost}`);
+      const btn = button('', `Add ${cost}`, url ? `<img src="${url}" alt="">` : cost[0].toUpperCase());
+      btn.dataset.cost = cost;
+      btn.addEventListener('click', deckChange((d) => {
+        if (d.cost.length < deckCfg.limits.cost) d.cost.push(cost);
+      }));
+      bar.appendChild(btn);
+    }
+    $('cb-cost-clear').addEventListener('click', deckChange((d) => { d.cost = []; }));
+    $('cb-type').querySelectorAll('[data-type]').forEach(btn =>
+      btn.addEventListener('click', deckChange((d) => { d.type = btn.dataset.type; })));
+    $('cb-body').querySelectorAll('[data-body]').forEach(btn =>
+      btn.addEventListener('click', deckChange((d) => { d.body = btn.dataset.body; })));
+    $('cb-suit-hit').addEventListener('click', (evt) => togglePop(evt.currentTarget, buildSuitPop));
+    $('cb-suit-dot').addEventListener('click', (evt) => togglePop(evt.currentTarget, buildColorPop));
+  }
+
+  // The suit choices: the five suits, the custom one (once it has an image),
+  // then Upload, which replaces the custom suit's image.
+  function buildSuitPop(pop) {
+    const d = design.deck;
+    const row = document.createElement('div');
+    row.className = 'bu-pick';
+    for (const suit of deckCfg.suits) {
+      const url = assetUrl(`suit/${suit.key}`);
+      const btn = button(d.suit === suit.key ? 'selected' : '', suit.label,
+                         url ? `<img src="${url}" alt="">` : suit.label[0]);
+      btn.addEventListener('click', () => { closePop(); deckChange((dd) => { dd.suit = suit.key; })(); });
+      row.appendChild(btn);
+    }
+    const own = images[d.custom.image];
+    if (own) {
+      const btn = button(`cb-round${d.suit === 'custom' ? ' selected' : ''}`, 'Your suit', `<img src="${own.url}" alt="">`);
+      btn.addEventListener('click', () => { closePop(); deckChange((dd) => { dd.suit = 'custom'; })(); });
+      row.appendChild(btn);
+    }
+    const up = button('', own ? 'Upload a new suit image' : 'Upload your own suit',
+                      '<span class="cb-upload-choice"><i class="bi bi-upload"></i></span>');
+    up.addEventListener('click', () => { closePop(); pickFile('suit'); });
+    row.appendChild(up);
+    pop.appendChild(row);
+  }
+
+  // The custom suit's top bar colour: the suits' colours, or any colour.
+  function buildColorPop(pop) {
+    const d = design.deck;
+    const title = document.createElement('div');
+    title.className = 'cb-pop-title';
+    title.textContent = 'Top bar colour';
+    const row = document.createElement('div');
+    row.className = 'cb-swatches';
+    const set = (color) => deckChange((dd) => { dd.custom.color = color; })();
+    for (const s of deckCfg.suits) {
+      const sw = button(`cb-swatch${s.color === (d.custom.color || '').toLowerCase() ? ' active' : ''}`, s.label);
+      sw.style.background = s.color;
+      sw.addEventListener('click', () => set(s.color));
+      row.appendChild(sw);
+    }
+    const any = document.createElement('input');
+    any.type = 'color';
+    any.value = d.custom.color || '#808080';
+    any.title = 'Any colour';
+    any.setAttribute('aria-label', 'Any colour');
+    any.addEventListener('input', () => set(any.value));
+    row.appendChild(any);
+    pop.append(title, row);
+  }
+
+  // ── Deck: Text ────────────────────────────────────────────────────────────
+  const ADD_SIZE = 0.75;   // the add-a-reward tile, as a share of a reward's size
+  const EFFECT_EXAMPLES = { instant: 'What the card does…', persistent: 'What the card does…' };
+
+  // A field's place and face: x, top, width, height and size in card points;
+  // spacing a share of the size (the layout's letter spacing).
+  function setField(field, { x, top, w, h, size, face, align, spacing, color }) {
+    place(field, x, top, w);
+    const line = size * CardText.LEADING;
+    field.style.minHeight = `${line * scale}px`;
+    field.style.maxHeight = h ? `${Math.max(h, line) * scale}px` : '';
+    field.style.fontSize = `${size * scale}px`;
+    field.style.fontFamily = face;
+    field.style.textAlign = align || 'center';
+    field.style.letterSpacing = spacing ? `${spacing}em` : '';
+    field.style.setProperty('--cb-ink', color || deckCfg.ink || '#1b1b1b');
+    show(field, true);
+  }
+  // A field's text from the design, unless it's being typed in.
+  function fillField(field, value, rich) {
+    if (document.activeElement === field) return;
+    if (rich) {
+      const html = window.forgeRichText ? window.forgeRichText.htmlToEditorHtml(value || '') : '';
+      if (field.dataset.value !== (value || '')) { field.innerHTML = html; field.dataset.value = value || ''; }
+    } else if (field.textContent !== (value || '')) {
+      field.textContent = value || '';
+    }
+  }
+
+  function renderDeckText() {
+    const d = design.deck, a = anchors, t = a.title;
+    const effect = d.body === 'effect';
+    // A field with text sits on the text the card draws. An empty one has no
+    // drawn place of its own, so it's moved clear of its neighbour: an empty
+    // title above the body, an empty body under the title, and both empty either
+    // side of the box's middle. `gap` keeps their dashed outlines (2px out, 1.5px
+    // wide) apart at any size.
+    const gap = 9 / scale;
+    let titleTop = t.top, bodyShift = 0, compactRow = null;
+    if (t.where === 'box') {
+      const titleLine = t.size * CardText.LEADING;
+      const bodyTop = effect ? a.text.top : a.rewards.y;
+      const bodyEmpty = effect ? a.text.empty : a.rewards.empty;
+      if (t.empty && bodyEmpty) {
+        titleTop = bodyTop - titleLine - gap / 2;
+        bodyShift = gap / 2;
+      } else if (t.empty) {
+        // Over the rewards row only the title's own outline needs clearing (the
+        // row has none at its top), so it sits closer.
+        titleTop = bodyTop - titleLine - (effect ? gap : 2 / scale);
+      } else if (bodyEmpty && effect) {
+        bodyShift = Math.max(0, t.top + titleLine + gap - bodyTop);
+      } else if (bodyEmpty) {
+        // An empty reward row shows only its "+" and the instruction's line.
+        // They go under the title, the "+" sized to the room left in the box
+        // (up to its usual size), the line centred on it.
+        const top = t.top + titleLine + gap;
+        compactRow = { top, size: Math.max(6, Math.min(a.rewards.icon * ADD_SIZE, t.box[1] - 1 - top)) };
+      }
+    }
+
+    // Effect or Reward, above the box (and above an empty title moved over it).
+    const body = $('cb-body');
+    show(body, true);
+    body.querySelectorAll('[data-body]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.body === d.body);
+      btn.setAttribute('aria-checked', btn.dataset.body === d.body);
+    });
+    const above = Math.min(a.box.y, t.where === 'box' ? titleTop - 2 : a.box.y);
+    place(body, a.box.x + a.box.w / 2 - ptW(body) / 2, above - ptH(body) - 3);
+
+    // The title: in the top bar without a cost, at the top of the box with one.
+    const title = $('cb-deck-title');
+    if (t.where === 'bar') {
+      setField(title, { x: t.left, top: t.baseline - CardText.ASCENT * t.size, w: t.right - t.left, size: t.size,
+                        face: 'cb-luminari', align: 'right', spacing: t.spacing });
+    } else {
+      setField(title, { x: t.x, top: titleTop, w: t.w, size: t.size, face: 'cb-luminari', spacing: t.spacing });
+    }
+    fillField(title, d.title);
+
+    const text = $('cb-deck-text'), instr = $('cb-deck-instruction'), marks = $('cb-reward-marks');
+    if (effect) {
+      const x = a.text;
+      text.dataset.placeholder = EFFECT_EXAMPLES[d.type];
+      setField(text, { x: x.x, top: x.top + bodyShift, w: x.w, h: x.h, size: x.size, face: 'cb-baskerville' });
+      fillField(text, d.text, true);
+    } else {
+      // An empty row (no rewards, no instruction) moves clear with its "+".
+      let r = a.rewards;
+      if (bodyShift) {
+        r = { ...r, y: r.y + bodyShift, instruction: { ...r.instruction, top: r.instruction.top + bodyShift } };
+      } else if (compactRow) {
+        const line = r.instruction.size * CardText.LEADING;
+        r = { ...r, add: compactRow,
+              instruction: { ...r.instruction, top: compactRow.top + (compactRow.size - line) / 2 } };
+      }
+      setField(instr, { x: r.instruction.x, top: r.instruction.top, w: r.instruction.w, size: r.instruction.size,
+                        face: 'cb-baskerville', align: 'left' });
+      fillField(instr, d.instruction);
+      show(marks, true);
+      renderRewardMarks(marks, r);
+    }
+    const over = $('cb-overflow');
+    over.hidden = !deckOverflow;
+    if (deckOverflow) {
+      show(over, true);
+      place(over, a.box.x + a.box.w - ptW(over) - 2, a.box.y + a.box.h - ptH(over) / 2);
+    }
+  }
+
+  // Each reward's ×, victory points' arrows, and the "+" (where the rewards go,
+  // or before a lone one).
+  function renderRewardMarks(marks, r) {
+    const d = design.deck;
+    const sig = JSON.stringify([d.rewards, r.items.map(i => [i.x, i.y, i.s].map(v => v.toFixed(2))), r.y.toFixed(2),
+                                r.cx.toFixed(2), r.instruction.x.toFixed(2), scale.toFixed(2), r.add || null]);
+    rebuild(marks, sig, (node) => {
+      r.items.forEach((it) => {
+        const reward = d.rewards[it.index];
+        const x = xButton('Remove this reward');
+        x.style.left = pct(it.x + it.s, W);
+        x.style.top = pct(it.y, H);
+        x.style.transform = 'translate(-60%, -40%)';
+        x.addEventListener('click', deckChange((dd) => { dd.rewards.splice(it.index, 1); }));
+        node.appendChild(x);
+        if (reward && reward.kind === 'vp') {
+          // From -9 to +9, skipping 0 (a reward of nothing).
+          const steps = document.createElement('div');
+          steps.className = 'cb-vp-steps';
+          const stepBtn = (delta, label, icon) => {
+            const b = button('', label, `<i class="bi bi-caret-${icon}-fill"></i>`);
+            const next = reward.value + delta + (reward.value + delta === 0 ? delta : 0);
+            b.disabled = next < deckCfg.limits.vp_min || next > deckCfg.limits.vp_max;
+            b.addEventListener('click', deckChange((dd) => { dd.rewards[it.index].value = next; }));
+            return b;
+          };
+          steps.append(stepBtn(1, 'More victory points', 'up'), stepBtn(-1, 'Fewer victory points', 'down'));
+          steps.style.left = pct(it.x, W);
+          steps.style.top = pct(it.y + it.s / 2, H);
+          steps.style.transform = 'translate(-85%, -50%)';
+          node.appendChild(steps);
+        }
+      });
+      if (d.rewards.length < deckCfg.limits.rewards) {
+        // An empty reward slot: a tile the size of a reward, before the first
+        // reward (or, with none yet, before the instruction), a reward's gap
+        // away, and clear of the victory points' arrows when they come first.
+        const add = button('cb-add', 'Add a reward', '<i class="bi bi-plus-lg"></i>');
+        const first = r.items[0];
+        const slot = first ? first.s : r.icon;
+        // A little smaller than a reward, centred on the row (or as fitted, r.add).
+        const size = r.add ? r.add.size : slot * ADD_SIZE;
+        const gap = deckCfg.layout.rewards.gap * W;
+        const arrows = first && (d.rewards[first.index] || {}).kind === 'vp' ? 22 / scale : 0;
+        const right = (first ? first.x : r.instruction.x) - gap - arrows;
+        place(add, right - size, r.add ? r.add.top : (first ? first.y : r.y) + (slot - size) / 2, size, size);
+        add.addEventListener('click', (evt) => togglePop(evt.currentTarget, buildRewardPop));
+        node.appendChild(add);
+      }
+    });
+  }
+
+  // The rewards to add: the items, victory points, a card, or your own image.
+  function buildRewardPop(pop) {
+    const row = document.createElement('div');
+    row.className = 'bu-pick';
+    const add = (reward) => () => {
+      closePop();
+      // A new reward goes first: drawn on the left, by the add button.
+      deckChange((d) => { if (d.rewards.length < deckCfg.limits.rewards) d.rewards.unshift(reward); })();
+    };
+    const vpArt = assetUrl('reward/vp') ? 'reward/vp' : 'reward/vp/1';
+    const choices = [
+      ...deckCfg.items.map(item => ({ label: item, art: `reward/item/${item}`, reward: { kind: 'item', item } })),
+      { label: 'Victory points', art: vpArt, reward: { kind: 'vp', value: 1 } },
+      { label: 'Draw a card', art: 'reward/card', reward: { kind: 'card' } },
+    ];
+    for (const c of choices) {
+      const url = assetUrl(c.art);
+      const btn = button('selected', c.label, url ? `<img src="${url}" alt="">` : c.label[0]);
+      btn.addEventListener('click', add(c.reward));
+      row.appendChild(btn);
+    }
+    const own = button('', 'Your own image', '<span class="cb-upload-choice"><i class="bi bi-upload"></i></span>');
+    own.addEventListener('click', () => { closePop(); pickFile('reward'); });
+    row.appendChild(own);
+    pop.appendChild(row);
+  }
+
+  // ── Custom: Layout and Text ───────────────────────────────────────────────
+  function renderCustomLayout() {
+    const art = artEl(), x = $('cb-art-x');
+    if (art && images[art.image]) {
+      const [ax, ay, aw] = artRect(art);
+      x.style.left = pct(ax + aw, W);
+      x.style.top = pct(ay, H);
+      x.style.width = '';
+      show(x, true);
+    }
+  }
+
+  function renderCustomText() {
     const t = titleEl();
     if (!t) return;
-    setValue($('cb-title-size'), t.size);
+    const size = t._fitted || t.size;
+    const field = $('cb-title-field');
+    const top = t.y * H - CardText.ASCENT * size;
+    setField(field, { x: W * LIMITS.title_margin, top, w: W * (1 - 2 * LIMITS.title_margin), size,
+                      face: FONT_FAMILY[t.font] || FONT_FAMILY.Luminari, color: t.color });
+    fillField(field, t.text);
+    // Its bar (font, colour, size) above it, or below when there's no room.
+    const bar = $('cb-title-bar');
+    show(bar, true);
+    bar.querySelectorAll('[data-font]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.font === t.font);
+      btn.setAttribute('aria-checked', btn.dataset.font === t.font);
+    });
+    bar.querySelectorAll('.cb-swatch').forEach(sw =>
+      sw.classList.toggle('active', sw.dataset.color === (t.color || '').toLowerCase()));
+    if (document.activeElement !== $('cb-title-color')) $('cb-title-color').value = t.color;
     const fitted = t._fitted !== undefined && t._fitted < t.size - 0.05;
-    $('cb-title-size-out').textContent = fitted
-      ? `${t.size} pt (shrunk to ${t._fitted.toFixed(1)} pt to fit)` : `${t.size} pt`;
+    $('cb-title-size-out').textContent = fitted ? `${t.size} → ${t._fitted.toFixed(1)}` : `${t.size} pt`;
+    const bw = ptW(bar), bh = ptH(bar);
+    let by = top - bh - 6;
+    if (by < 2) by = top + size * CardText.LEADING + 6;
+    place(bar, clamp(W / 2 - bw / 2, 2, W - bw - 2), by);
+    // The grip, to the field's left.
+    const grip = $('cb-title-grip');
+    show(grip, true);
+    place(grip, W * LIMITS.title_margin - ptW(grip) - 3, top + size * CardText.LEADING / 2 - ptH(grip) / 2);
   }
 
-  function updatePanel() {
+  function titleChange(fn) {
+    return (evt) => {
+      const t = titleEl();
+      if (!t) return;
+      fn(t, evt);
+      dirty = true;
+      render();
+    };
+  }
+  if (!isDeck()) {
+    const bar = $('cb-title-bar');
+    bar.querySelectorAll('[data-font]').forEach(btn =>
+      btn.addEventListener('click', titleChange((t) => { t.font = btn.dataset.font; })));
+    const colors = $('cb-title-colors'), picker = $('cb-title-color');
+    for (const { color, label } of config.swatches.title) {
+      const sw = button('cb-swatch', label);
+      sw.dataset.color = color.toLowerCase();
+      sw.style.background = color;
+      sw.addEventListener('click', titleChange((t) => { t.color = color; }));
+      colors.insertBefore(sw, picker);
+    }
+    picker.addEventListener('input', titleChange((t) => { t.color = picker.value; }));
+    $('cb-title-smaller').addEventListener('click', titleChange((t) => { t.size = clamp(t.size - 0.5, LIMITS.size_min, LIMITS.size_max); }));
+    $('cb-title-bigger').addEventListener('click', titleChange((t) => { t.size = clamp(t.size + 0.5, LIMITS.size_min, LIMITS.size_max); }));
+    // The grip moves the title up or down.
+    const grip = $('cb-title-grip');
+    grip.addEventListener('pointerdown', (evt) => {
+      const t = titleEl();
+      if (!t) return;
+      drag = { part: 'title', start: pointer(evt), y: t.y };
+      grip.setPointerCapture(evt.pointerId);
+      evt.preventDefault();
+    });
+    grip.addEventListener('pointermove', (evt) => {
+      if (!drag || drag.part !== 'title') return;
+      const t = titleEl();
+      t.y = round4(clamp(drag.y + (pointer(evt).y - drag.start.y) / H, 0.04, 0.99));
+      dirty = true;
+      render();
+    });
+    const endGrip = (evt) => {
+      if (drag && drag.part === 'title') drag = null;
+      if (grip.hasPointerCapture(evt.pointerId)) grip.releasePointerCapture(evt.pointerId);
+    };
+    grip.addEventListener('pointerup', endGrip);
+    grip.addEventListener('pointercancel', endGrip);
+    grip.addEventListener('keydown', (evt) => {
+      const d = { ArrowUp: -1, ArrowDown: 1 }[evt.key];
+      if (!d) return;
+      evt.preventDefault();
+      titleChange((t) => { t.y = round4(clamp(t.y + d * NUDGE, 0.04, 0.99)); })();
+    });
+    $('cb-art-x').addEventListener('click', () => { const art = artEl(); if (art) removeImage(art.id); });
+  }
+
+  // ── Text fields typed on the card ─────────────────────────────────────────
+  const inlineIcons = {};
+  for (const [key, icon] of Object.entries((config.deck && config.deck.inline_icons) || {})) inlineIcons[key] = icon.url;
+  const textEditor = window.CardTextEditor
+    ? CardTextEditor.create({ host: stage, icons: inlineIcons, order: (config.deck && config.deck.inline_keywords) || [] })
+    : null;
+  function wireField(field, keyName, opts, apply) {
+    if (!field || !textEditor) return;
+    textEditor.attach(field, {
+      ...opts,
+      onInput: (value) => {
+        apply(value);
+        if (opts.rich) field.dataset.value = value;
+        dirty = true;
+        drawCard();
+        renderUI();
+      },
+    });
+    field.addEventListener('focus', () => { editingKey = keyName; closePop(); drawCard(); renderUI(); });
+    field.addEventListener('blur', () => { if (editingKey === keyName) editingKey = null; drawCard(); renderUI(); });
+  }
+  if (isDeck()) {
+    wireField($('cb-deck-title'), 'deck-title', { single: true, maxLength: deckCfg.limits.title },
+              (v) => { design.deck.title = v; });
+    // Its toolbar takes the Effect / Reward switch's place while it's typed in.
+    wireField($('cb-deck-text'), 'deck-text', { rich: true, toolbarAt: () => $('cb-body') },
+              (v) => { design.deck.text = v; });
+    wireField($('cb-deck-instruction'), 'deck-instruction', { single: true, maxLength: deckCfg.limits.instruction },
+              (v) => { design.deck.instruction = v; });
+  } else {
+    wireField($('cb-title-field'), 'custom-title', { single: true, maxLength: LIMITS.text },
+              (v) => { const t = titleEl(); if (t) t.text = v; });
+  }
+
+  // ── Popover (one at a time) ───────────────────────────────────────────────
+  const pop = $('cb-pop');
+  let popFor = null;
+  function closePop() {
+    if (!popFor) return;
+    popFor.setAttribute('aria-expanded', 'false');
+    popFor = null;
+    pop.classList.remove('show');
+  }
+  function togglePop(target, build) {
+    if (popFor === target) { closePop(); return; }
+    closePop();
+    pop.textContent = '';
+    build(pop);
+    popFor = target;
+    target.setAttribute('aria-expanded', 'true');
+    // Under the control (above it when there's no room below), arrow at it.
+    const s = stage.getBoundingClientRect(), r = target.getBoundingClientRect();
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    const cx = r.left - s.left + r.width / 2;
+    const left = clamp(cx - pw / 2, 4, Math.max(4, s.width - pw - 4));
+    const below = r.bottom - s.top + ph + 12 < s.height + 40 || r.top - s.top < ph + 12;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${below ? r.bottom - s.top + 10 : r.top - s.top - ph - 10}px`;
+    pop.classList.toggle('below', below);
+    pop.style.setProperty('--bu-arrow-x', `${clamp(cx - left, 14, pw - 14)}px`);
+    pop.classList.add('show');
+  }
+  document.addEventListener('pointerdown', (evt) => {
+    if (popFor && !pop.contains(evt.target) && !popFor.contains(evt.target)) closePop();
+  });
+
+  // ── The page around the card ──────────────────────────────────────────────
+  function updateChrome() {
     const s = STEPS[step];
     $('cb-heading').textContent = s.heading;
-    $('cb-hint').textContent = s.hint;
-    document.querySelectorAll('.cb-section').forEach(sec => sec.classList.toggle('active', sec.dataset.panel === s.key));
     document.querySelectorAll('#cb-progress [data-step]').forEach(btn => {
       const i = Number(btn.dataset.step);
       btn.classList.toggle('active', i === step);
@@ -326,39 +853,8 @@
     $('cb-next').hidden = last;
     $('cb-save').hidden = !last;   // saving finishes the card: only on the last step
     builder.classList.toggle('cb-reviewing', s.key === 'review');
-    $('cb-stage-hint').textContent = stageHint();
+    $('cb-stage-hint').textContent = s.hint;
     if (stepBar) { stepBar.fit(); stepBar.place(); }
-
-    if (s.key === 'background') {
-      setValue($('cb-bg-color'), design.background.color);
-      markSwatches($('cb-swatches'), design.background.color);
-      fillSlot($('cb-bg-slot'), design.background.image);
-    } else if (s.key === 'card') {
-      renderDeckCard();
-    } else if (s.key === 'text') {
-      renderDeckText();
-    } else if (s.key === 'content') {
-      const t = titleEl();
-      document.querySelector('[data-select="title"]').hidden = !t;
-      if (t) {
-        setValue($('cb-title-text'), t.text);
-        document.querySelectorAll('#cb-title-font [data-font]').forEach(btn => {
-          const on = btn.dataset.font === t.font;
-          btn.classList.toggle('active', on);
-          btn.setAttribute('aria-checked', on);
-        });
-        setValue($('cb-title-color'), t.color);
-        markSwatches($('cb-title-swatches'), t.color);
-        updateTitleSize();
-      }
-      const art = artEl();
-      document.querySelector('[data-select="art"]').hidden = !art;
-      if (art) fillSlot($('cb-art-slot'), art.image);
-      document.querySelectorAll('[data-select]').forEach(g => {
-        const target = g.dataset.select === 'title' ? titleEl() : artEl();
-        g.classList.toggle('cb-current', !!target && target.id === selected);
-      });
-    }
   }
 
   function alertBox(kind, lines) {
@@ -375,13 +871,59 @@
     box.appendChild(div);
   }
 
+  // Review shows the card's image as it was when the page opened beside the
+  // preview. Uploads redraw (and replace) the stored image as you go, so the
+  // original is fetched now and kept in memory.
+  (function loadOldImage() {
+    const img = $('cb-old-img'), empty = $('cb-old-empty');
+    const showOld = (url) => { img.hidden = !url; empty.hidden = !!url; if (url) img.src = url; };
+    showOld(null);
+    if (!config.front_url) return;
+    fetch(config.front_url, { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.blob() : Promise.reject()))
+      .then(blob => showOld(URL.createObjectURL(blob)), () => showOld(config.front_url));
+  })();
+
+  // ── Step cards: each step's explanation ───────────────────────────────────
+  const card = $('cb-step-card'), cardOk = $('cb-card-ok');
+  const introduced = new Set();
+  let cardReturn = null;
+  function openCard() {
+    const s = STEPS[step];
+    $('cb-card-heading').textContent = s.heading;
+    $('cb-card-hint').textContent = s.info;
+    cardReturn = document.activeElement;
+    card.classList.add('show');
+    card.setAttribute('aria-hidden', 'false');
+    cardOk.focus({ preventScroll: true });
+  }
+  function closeCard() {
+    card.classList.remove('show');
+    card.setAttribute('aria-hidden', 'true');
+    if (cardReturn && document.body.contains(cardReturn)) cardReturn.focus({ preventScroll: true });
+    cardReturn = null;
+  }
+  // A step's card opens by itself on its first visit, until the user's first
+  // saved card (config.show_intros); the "i" button always opens it.
+  function introduceStep() {
+    if (!config.show_intros || introduced.has(step)) return;
+    introduced.add(step);
+    openCard();
+  }
+  cardOk.addEventListener('click', closeCard);
+  card.addEventListener('click', (evt) => { if (evt.target === card) closeCard(); });
+  $('cb-info').addEventListener('click', openCard);
+
   // ── Steps ─────────────────────────────────────────────────────────────────
   function goTo(n) {
     step = clamp(n, 0, STEPS.length - 1);
     visited.add(step);
     if (!editing()) selected = null;
+    if (document.activeElement && ui.contains(document.activeElement)) document.activeElement.blur();
+    closePop();
     alertBox(null, []);
     render();
+    introduceStep();
   }
   const stepBar = StepProgress.create({
     bar: $('cb-progress'),
@@ -395,167 +937,94 @@
   $('cb-back').addEventListener('click', () => goTo(step - 1));
   $('cb-next').addEventListener('click', () => goTo(step + 1));
 
-  // ── Selecting and dragging on the card ────────────────────────────────────
+  // ── Selecting and dragging the Custom art ─────────────────────────────────
   svg.addEventListener('pointerdown', (evt) => {
-    if (evt.button > 0) return;
-    if (onBackgroundStep()) {
-      // Slide the background image along the one axis it overhangs on.
-      const slide = bgSlide();
-      if (!slide) return;
-      drag = { part: 'background', start: pointer(evt), slide,
-               offset: design.background.offset ?? 0.5, moved: false };
-      svg.setPointerCapture(evt.pointerId);
-      evt.preventDefault();
-      return;
-    }
-    if (!editing()) return;
+    if (evt.button > 0 || !editing()) return;
     const target = evt.target.closest('[data-id]');
     const e = target && element(target.dataset.id);
-    if (!e) {
+    if (!e || e.type !== 'image') {
       if (selected) { selected = null; render(); }
       return;
     }
     const changed = selected !== e.id;
     selected = e.id;
-    const p = pointer(evt);
-    drag = { id: e.id, part: target.dataset.part || 'body', start: p, orig: JSON.parse(JSON.stringify(e)), moved: false };
-    if (e.type === 'text') drag.startDist = Math.max(Math.abs(p.x - W / 2), 1);
-    if (e.type === 'image') drag.rect = artRect(e);
+    drag = { id: e.id, part: target.dataset.part || 'body', start: pointer(evt), orig: { ...e }, rect: artRect(e), moved: false };
     svg.setPointerCapture(evt.pointerId);
     evt.preventDefault();
     if (changed) render();
   });
 
   svg.addEventListener('pointermove', (evt) => {
-    if (!drag) return;
-    if (drag.part === 'background') {
-      const p = pointer(evt);
-      const d = drag.slide.axis === 'x' ? p.x - drag.start.x : p.y - drag.start.y;
-      if (!drag.moved && Math.abs(d) < 0.5) return;
-      drag.moved = true;
-      // Dragging the image right/down shows more of its left/top: offset falls.
-      design.background.offset = round4(clamp(drag.offset - d / drag.slide.spare, 0, 1));
-      dirty = true;
-      render(false);
-      return;
-    }
+    if (!drag || !drag.id) return;
     const e = element(drag.id);
     if (!e) return;
     const p = pointer(evt);
     const dx = p.x - drag.start.x, dy = p.y - drag.start.y;
     if (!drag.moved && Math.hypot(dx, dy) < 0.5) return;
+    if (!images[e.image]) return;   // the empty frame only opens the file picker
     drag.moved = true;
     const o = drag.orig;
-    if (e.type === 'text') {
-      if (drag.part === 'size') {
-        const size = o.size * Math.abs(p.x - W / 2) / drag.startDist;
-        e.size = Math.round(clamp(size, LIMITS.size_min, LIMITS.size_max) * 2) / 2;
-      } else {
-        e.y = round4(clamp(o.y + dy / H, 0.02, 1));
-      }
-    } else if (e.type === 'image') {
-      if (drag.part === 'body') {
-        e.x = o.x + dx / W;
-        e.y = o.y + dy / H;
-      } else {
-        // A corner: shape kept, the opposite corner stays put. Whichever axis
-        // the pointer moved further along sets the size, so the corner follows it
-        // (the FactionSheet's character images resize the same way).
-        const [x, y, w, h] = drag.rect;
-        const part = drag.part;
-        const dw = part.includes('e') ? dx : -dx;
-        const dh = part.includes('s') ? dy : -dy;
-        const width = Math.abs(dw) >= Math.abs(dh) ? w + dw : (h + dh) * (w / h);
-        const nw = clamp(width, LIMITS.art_min_w * W, LIMITS.art_max_w * W);
-        const nh = nw * (h / w);
-        e.w = nw / W;
-        e.x = (part.includes('w') ? x + w - nw : x) / W;
-        e.y = (part.includes('n') ? y + h - nh : y) / H;
-      }
-      clampArt(e);
+    if (drag.part === 'body') {
+      e.x = o.x + dx / W;
+      e.y = o.y + dy / H;
+    } else {
+      // A corner: shape kept, the opposite corner stays put. Whichever axis
+      // the pointer moved further along sets the size, so the corner follows it
+      // (the FactionSheet's character images resize the same way).
+      const [x, y, w, h] = drag.rect;
+      const part = drag.part;
+      const dw = part.includes('e') ? dx : -dx;
+      const dh = part.includes('s') ? dy : -dy;
+      const width = Math.abs(dw) >= Math.abs(dh) ? w + dw : (h + dh) * (w / h);
+      const nw = clamp(width, LIMITS.art_min_w * W, LIMITS.art_max_w * W);
+      const nh = nw * (h / w);
+      e.w = nw / W;
+      e.x = (part.includes('w') ? x + w - nw : x) / W;
+      e.y = (part.includes('n') ? y + h - nh : y) / H;
     }
+    clampArt(e);
     dirty = true;
-    render(false);
+    render();
   });
 
   function endDrag(evt) {
-    if (!drag) return;
-    const moved = drag.moved;
+    if (!drag || !drag.id) return;
+    const { moved, id } = drag;
     drag = null;
     if (svg.hasPointerCapture(evt.pointerId)) svg.releasePointerCapture(evt.pointerId);
+    const e = element(id);
+    // A click on the empty frame uploads the art.
+    if (!moved && e && !images[e.image]) pickFile(e.id);
     if (moved) render();
   }
   svg.addEventListener('pointerup', endDrag);
   svg.addEventListener('pointercancel', endDrag);
 
   document.addEventListener('keydown', (evt) => {
+    if (evt.key === 'Escape' && popFor) {
+      const back = popFor;
+      closePop();
+      back.focus();
+      return;
+    }
     if (!editing() || !selected) return;
-    if (evt.target.closest('input, select, textarea, [contenteditable]')) return;
+    if (evt.target.closest('input, select, textarea, [contenteditable="true"]')) return;
     const e = element(selected);
     if (!e) return;
     if (evt.key === 'Escape') { selected = null; render(); return; }
     const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[evt.key];
     if (!d) return;
     evt.preventDefault();
-    if (e.type === 'text') {
-      e.y = round4(clamp(e.y + d[1] * NUDGE, 0.02, 1));
-    } else if (e.type === 'image') {
-      e.x += d[0] * NUDGE;
-      e.y += d[1] * NUDGE;
-      clampArt(e);
-    }
+    e.x += d[0] * NUDGE;
+    e.y += d[1] * NUDGE;
+    clampArt(e);
     dirty = true;
     render();
   });
 
-  // ── Panel inputs ──────────────────────────────────────────────────────────
-  function onTitle(fn) {
-    return (evt) => {
-      const t = titleEl();
-      if (!t) return;
-      fn(t, evt);
-      selected = t.id;
-      dirty = true;
-      render();
-    };
-  }
-  $('cb-title-text').addEventListener('input', onTitle((t, evt) => { t.text = evt.target.value.slice(0, LIMITS.text); }));
-  document.querySelectorAll('#cb-title-font [data-font]').forEach(btn =>
-    btn.addEventListener('click', onTitle((t) => { t.font = btn.dataset.font; })));
-  $('cb-title-size').addEventListener('input', onTitle((t, evt) => { t.size = Number(evt.target.value); }));
-  $('cb-title-smaller').addEventListener('click', onTitle((t) => { t.size = clamp(t.size - 0.5, LIMITS.size_min, LIMITS.size_max); }));
-  $('cb-title-bigger').addEventListener('click', onTitle((t) => { t.size = clamp(t.size + 0.5, LIMITS.size_min, LIMITS.size_max); }));
-  $('cb-title-text').addEventListener('focus', () => { const t = titleEl(); if (t) { selected = t.id; render(); } });
-
-  // Colour presets: a round button each, before the colour picker.
-  function makeSwatches(container, presets, picker, setColor) {
-    for (const { color, label } of presets) {
-      const sw = document.createElement('button');
-      sw.type = 'button';
-      sw.className = 'cb-swatch';
-      sw.dataset.color = color;
-      sw.title = label;
-      sw.setAttribute('aria-label', label);
-      sw.style.background = color;
-      sw.addEventListener('click', () => setColor(color));
-      container.insertBefore(sw, picker);
-    }
-    picker.addEventListener('input', (evt) => setColor(evt.target.value));
-  }
-  function markSwatches(container, color) {
-    container.querySelectorAll('.cb-swatch').forEach(sw =>
-      sw.classList.toggle('active', sw.dataset.color.toLowerCase() === (color || '').toLowerCase()));
-  }
-  makeSwatches($('cb-swatches'), config.swatches.background, $('cb-bg-color'), (color) => {
-    design.background.color = color;
-    dirty = true;
-    render();
-  });
-  makeSwatches($('cb-title-swatches'), config.swatches.title, $('cb-title-color'),
-               (color) => onTitle((t) => { t.color = color; })());
-
-  // Image slots: 'background', the art element's id, and a Deck card's custom
-  // suit image ('suit') and image rewards ('reward': each upload adds one).
+  // ── Image slots ───────────────────────────────────────────────────────────
+  // 'background', the Custom art's id, and a Deck card's custom suit image
+  // ('suit') and image rewards ('reward': each upload adds one).
   function slotKey(slot) {
     if (slot === 'background') return design.background.image;
     if (slot === 'suit') return isDeck() ? design.deck.custom.image : null;
@@ -566,13 +1035,12 @@
   function setSlot(slot, key) {
     if (slot === 'background') {
       design.background.image = key;
-      design.background.offset = 0.5;   // a new image starts centred
     } else if (slot === 'suit') {
       if (!isDeck()) return;
       design.deck.custom.image = key;
       if (key) design.deck.suit = 'custom';
     } else if (slot === 'reward') {
-      if (isDeck() && key) design.deck.rewards.push({ kind: 'image', image: key });
+      if (isDeck() && key) design.deck.rewards.unshift({ kind: 'image', image: key });   // first, as the server put it
     } else {
       const e = element(slot);
       if (!e) return;
@@ -580,24 +1048,12 @@
       if (key) { clampArt(e); selected = e.id; }
     }
   }
-  function wireSlot(el, slot) {
-    el.querySelector('.cb-slot-upload').addEventListener('click', () => pickFile(slot()));
-    el.querySelector('.cb-slot-remove').addEventListener('click', () => removeImage(slot()));
-  }
   function pickFile(target) {
     uploadTarget = target;
     $('cb-file').click();
   }
-  wireSlot($('cb-bg-slot'), () => 'background');
-  wireSlot($('cb-art-slot'), () => artEl() && artEl().id);
-  $('cb-art-slot').querySelector('.cb-slot-reset').addEventListener('click', () => {
-    const art = artEl();
-    if (!art) return;
-    Object.assign(art, ART_DEFAULT);
-    selected = art.id;
-    dirty = true;
-    render();
-  });
+  upload.addEventListener('click', () => pickFile('background'));
+  clearArt.addEventListener('click', () => removeImage('background'));
 
   // ── Requests ──────────────────────────────────────────────────────────────
   // Saves, uploads and removals each commit the whole design on the server
@@ -657,8 +1113,7 @@
       alertBox('warning', [`Images must be under ${LIMITS.upload_mb} MB.`]);
       return;
     }
-    const panel = document.querySelector('.cb-panel');
-    panel.classList.add('cb-uploading');
+    wrap.classList.add('cb-uploading');
     alertBox('info', ['Uploading…']);
     enqueue(() => {
       const form = slotForm(target);
@@ -674,7 +1129,7 @@
         render();
       });
     }).catch(() => alertBox('danger', ["The upload didn't reach the server: check your connection."]))
-      .finally(() => panel.classList.remove('cb-uploading'));
+      .finally(() => wrap.classList.remove('cb-uploading'));
   }
   function removeImage(slot) {
     if (!slot || !slotKey(slot)) return;
@@ -692,19 +1147,28 @@
     evt.target.value = '';
   });
 
-  // Drop an image on the card: it becomes the art.
-  const wrap = $('cb-card-wrap');
+  // Drop an image on the card (Layout): on the art box it's the card's art; a
+  // Custom card's placed art takes it anywhere else.
   wrap.addEventListener('dragover', (evt) => {
-    if (!editing() || !artEl()) return;
+    if (stepKey() !== 'layout') return;
     evt.preventDefault();
-    wrap.classList.add('cb-dropping');
+    const onBox = !!evt.target.closest('#cb-art-box');
+    upload.classList.toggle('is-drop', onBox || isDeck());
+    wrap.classList.toggle('cb-dropping', !onBox && !isDeck());
   });
-  wrap.addEventListener('dragleave', () => wrap.classList.remove('cb-dropping'));
-  wrap.addEventListener('drop', (evt) => {
+  wrap.addEventListener('dragleave', (evt) => {
+    if (wrap.contains(evt.relatedTarget)) return;
+    upload.classList.remove('is-drop');
     wrap.classList.remove('cb-dropping');
-    if (!editing() || !artEl()) return;
+  });
+  wrap.addEventListener('drop', (evt) => {
+    upload.classList.remove('is-drop');
+    wrap.classList.remove('cb-dropping');
+    if (stepKey() !== 'layout') return;
     evt.preventDefault();
-    uploadFile(evt.dataTransfer.files[0], artEl().id);
+    const onBox = !!evt.target.closest('#cb-art-box');
+    const target = onBox || isDeck() ? 'background' : (artEl() && artEl().id);
+    uploadFile(evt.dataTransfer.files[0], target);
   });
 
   // ── Saving ────────────────────────────────────────────────────────────────
@@ -746,255 +1210,13 @@
     evt.returnValue = '';
   });
 
-  // ── Deck panels (Card and Text steps) ─────────────────────────────────────
-  const deckCfg = config.deck;
-  const assetUrl = (name) => (deckCfg.assets[name] || {}).url;
-  function deckChange(fn) {
-    return (evt) => {
-      if (!isDeck()) return;
-      fn(design.deck, evt);
-      dirty = true;
-      render();
-    };
-  }
-  function iconOrMark(name, mark) {
-    const url = assetUrl(name);
-    if (!url) return document.createTextNode(mark);
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = '';
-    return img;
-  }
-  function button(className, title, child) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = className;
-    btn.title = title;
-    btn.setAttribute('aria-label', title);
-    if (child) btn.appendChild(child);
-    return btn;
-  }
-
-  // Card step: the five suits, then the custom one (built in the template).
-  const customWrap = document.querySelector('.cb-suit-custom-wrap');
-  for (const suit of deckCfg.suits) {
-    const btn = button('cb-suit', suit.label, iconOrMark(`suit/${suit.key}`, suit.label[0]));
-    btn.dataset.suit = suit.key;
-    btn.setAttribute('role', 'radio');
-    btn.addEventListener('click', deckChange((d) => { d.suit = suit.key; }));
-    $('cb-deck-suits').insertBefore(btn, customWrap);
-  }
-  // The custom suit's two popovers: its circle (once it has an image) opens the
-  // image one (upload a new image, remove it); its colour dot opens the colour
-  // one (the suit colours, and any colour). One is open at a time.
-  const dot = $('cb-deck-dot'), customBtn = $('cb-deck-custom');
-  const POPS = [{ pop: $('cb-deck-color-pop'), trigger: dot }, { pop: $('cb-deck-image-pop'), trigger: customBtn }];
-  customBtn.setAttribute('aria-controls', 'cb-deck-image-pop');
-  function showPop(which) {
-    for (const p of POPS) {
-      const open = p === which;
-      p.pop.hidden = !open;
-      p.trigger.setAttribute('aria-expanded', open);
-    }
-  }
-  const openPop = () => POPS.find(p => !p.pop.hidden);
-  customBtn.addEventListener('click', () => {
-    if (!isDeck()) return;
-    if (!design.deck.custom.image) { pickFile('suit'); return; }
-    const was = openPop();
-    deckChange((d) => { d.suit = 'custom'; })();
-    showPop(was === POPS[1] ? null : POPS[1]);
-  });
-  dot.addEventListener('click', () => showPop(openPop() === POPS[0] ? null : POPS[0]));
-  // Closes on Escape, or a press outside it (never on blur: opening the system
-  // colour picker blurs the page in some browsers).
-  document.addEventListener('keydown', (evt) => {
-    const open = openPop();
-    if (evt.key === 'Escape' && open) { showPop(null); open.trigger.focus(); }
-  });
-  document.addEventListener('pointerdown', (evt) => {
-    const open = openPop();
-    if (open && !open.pop.contains(evt.target) && !open.trigger.contains(evt.target)) showPop(null);
-  });
-  makeSwatches($('cb-deck-color-swatches'), deckCfg.suits.map(x => ({ color: x.color, label: x.label })),
-               $('cb-deck-color'), (color) => deckChange((d) => { d.custom.color = color; })());
-  $('cb-deck-custom-change').addEventListener('click', () => { showPop(null); pickFile('suit'); });
-  $('cb-deck-custom-remove').addEventListener('click', () => { showPop(null); removeImage('suit'); });
-  // Type: the example boxes, in the box art.
-  document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {
-    const url = assetUrl(btn.dataset.type === 'persistent' ? 'box/stone' : 'box/parchment');
-    if (url) btn.style.backgroundImage = `url("${url}")`;
-    btn.addEventListener('click', deckChange((d) => { d.type = btn.dataset.type; }));
-  });
-
-  // Text step.
-  for (const cost of deckCfg.costs) {
-    const btn = button('cb-cost-add', `Add ${cost}`, iconOrMark(`cost/${cost}`, '?'));
-    btn.dataset.cost = cost;
-    btn.addEventListener('click', deckChange((d) => {
-      if (d.cost.length < deckCfg.limits.cost) d.cost.push(cost);
-    }));
-    $('cb-deck-cost-add').appendChild(btn);
-  }
-  document.querySelectorAll('#cb-deck-body [data-body]').forEach(btn =>
-    btn.addEventListener('click', deckChange((d) => { d.body = btn.dataset.body; })));
-  // The reward picker: an item, VP, draw a card, or your own image.
-  const vpArt = () => assetUrl('reward/vp') ? 'reward/vp' : 'reward/vp/1';
-  const vpLabel = (v) => `${v > 0 ? '+' : ''}${v}`;
-  const REWARD_CHOICES = [
-    ...deckCfg.items.map(item => ({ label: `Add ${item}`, art: `reward/item/${item}`, reward: { kind: 'item', item } })),
-    { label: 'Add victory points', art: vpArt(), reward: { kind: 'vp', value: 1 } },
-    { label: 'Add draw a card', art: 'reward/card', reward: { kind: 'card' } },
-  ];
-  for (const choice of REWARD_CHOICES) {
-    const btn = button('cb-cost-add cb-reward-add', choice.label, iconOrMark(choice.art, '?'));
-    btn.addEventListener('click', deckChange((d) => {
-      if (d.rewards.length < deckCfg.limits.rewards) d.rewards.push({ ...choice.reward });
-    }));
-    $('cb-deck-reward-add').appendChild(btn);
-  }
-  const ownImage = document.createElement('i');
-  ownImage.className = 'bi bi-upload';
-  const ownBtn = button('cb-cost-add cb-reward-add', 'Add your own image', ownImage);
-  ownBtn.addEventListener('click', () => pickFile('reward'));
-  $('cb-deck-reward-add').appendChild(ownBtn);
-
-  $('cb-deck-title').addEventListener('input', deckChange((d, evt) => { d.title = evt.target.value; }));
-  $('cb-deck-instruction').addEventListener('input', deckChange((d, evt) => { d.instruction = evt.target.value; }));
-  $('cb-deck-text').addEventListener('input', deckChange((d, evt) => { d.text = evt.target.value; }));
-  const EFFECT_EXAMPLES = {
-    instant: 'What the card does, e.g. "Place two warriors in a clearing with your pieces. Discard this."',
-    persistent: 'What the card does, e.g. "Once per turn, you may spend or reveal one mouse card as another suit."',
-  };
-
-  function renderDeckCard() {
-    const d = design.deck;
-    if (!d) return;
-    const custom = d.suit === 'custom';
-    document.querySelectorAll('#cb-deck-suits [data-suit]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.suit === d.suit);
-      btn.setAttribute('aria-checked', btn.dataset.suit === d.suit);
-    });
-    customBtn.classList.toggle('active', custom);
-    customBtn.setAttribute('aria-checked', custom);
-    const up = images[d.custom.image];
-    const img = customBtn.querySelector('img');
-    if (up && img.getAttribute('src') !== up.url) img.src = up.url;
-    img.hidden = !up;
-    customBtn.querySelector('.bi').hidden = !!up;
-    customBtn.classList.toggle('cb-suit-empty', !up);
-    // Like the card: the bar's colour shows through the image's clear parts.
-    customBtn.style.backgroundColor = up ? CardDeck.barColor(d, deckCfg) : '';
-    // The colour is a custom suit's own; an official suit's bar is its colour.
-    dot.hidden = !custom;
-    dot.style.background = CardDeck.barColor(d, deckCfg);
-    if (!custom) showPop(null);
-    // The card draws a white ring over the image's edge: so does this circle,
-    // the same share of its width, so both show the same crop.
-    const ring = deckCfg.layout.circle_ring.width / (2 * deckCfg.layout.circle.r * W);
-    customBtn.style.setProperty('--cb-ring', `${(ring * customBtn.clientWidth).toFixed(2)}px`);
-    $('cb-deck-custom-remove').hidden = !up;
-    setValue($('cb-deck-color'), d.custom.color);
-    markSwatches($('cb-deck-color-swatches'), d.custom.color);
-    document.querySelectorAll('#cb-deck-type [data-type]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.type === d.type);
-      btn.setAttribute('aria-checked', btn.dataset.type === d.type);
-    });
-
-    chipRow($('cb-deck-cost-row'), d.cost.join(), (row) => {
-      d.cost.forEach((cost, i) => {
-        const chip = button('cb-cost-chip', `Remove ${cost}`, iconOrMark(`cost/${cost}`, '?'));
-        chip.addEventListener('click', deckChange((dd) => { dd.cost.splice(i, 1); }));
-        row.appendChild(chip);
-      });
-    });
-    $('cb-deck-cost-count').textContent = `${d.cost.length} / ${deckCfg.limits.cost}`;
-    document.querySelectorAll('#cb-deck-cost-add [data-cost]').forEach(btn => {
-      btn.disabled = d.cost.length >= deckCfg.limits.cost;
-    });
-  }
-
-  function chipRow(row, sig, build) {
-    if (row.dataset.sig === sig) return;   // redrawn only when it changes
-    row.dataset.sig = sig;
-    row.textContent = '';
-    build(row);
-  }
-
-  function renderDeckText() {
-    const d = design.deck;
-    if (!d) return;
-    document.querySelectorAll('[data-deck-show]').forEach(g => { g.hidden = g.dataset.deckShow !== d.body; });
-    document.querySelectorAll('#cb-deck-body [data-body]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.body === d.body);
-      btn.setAttribute('aria-checked', btn.dataset.body === d.body);
-    });
-    // An example of what goes here, shown while it's empty (forge_richtext.css).
-    const editor = document.querySelector('[data-deck-show="effect"] .forge-rich-text-editor');
-    if (editor) editor.dataset.placeholder = EFFECT_EXAMPLES[d.type];
-    $('cb-deck-text-overflow').hidden = !deckOverflow;
-    setValue($('cb-deck-title'), d.title);
-    setValue($('cb-deck-instruction'), d.instruction);
-
-    chipRow($('cb-deck-reward-row'), JSON.stringify(d.rewards), (row) => {
-      d.rewards.forEach((r, i) => {
-        const remove = deckChange((dd) => { dd.rewards.splice(i, 1); });
-        let chip;
-        if (r.kind === 'image') {
-          const up = images[r.image];
-          const img = document.createElement('img');
-          if (up) img.src = up.url;
-          img.alt = '';
-          chip = button('cb-cost-chip cb-reward-chip', 'Remove your image', img);
-        } else if (r.kind === 'vp') {
-          chip = button('cb-cost-chip cb-reward-chip', `Remove ${r.value} victory points`);
-          if (assetUrl('reward/vp')) {   // a plain laurel: the number goes over it, as on the card
-            chip.appendChild(iconOrMark('reward/vp', ''));
-            const n = document.createElement('span');
-            n.className = 'cb-vp-n';
-            n.textContent = vpLabel(r.value);
-            chip.appendChild(n);
-          } else {                       // the stand-in pictures have their number
-            chip.appendChild(iconOrMark(`reward/vp/${r.value}`, vpLabel(r.value)));
-          }
-        } else {
-          const art = r.kind === 'item' ? `reward/item/${r.item}` : 'reward/card';
-          chip = button('cb-cost-chip cb-reward-chip', `Remove ${r.kind === 'item' ? r.item : 'draw a card'}`,
-                        iconOrMark(art, '?'));
-        }
-        chip.addEventListener('click', remove);
-        if (r.kind !== 'vp') { row.appendChild(chip); return; }
-        // VP: up and down arrows beside it; the middle removes it.
-        const group = document.createElement('div');
-        group.className = 'cb-vp-group';
-        const step = (delta, label, icon) => {
-          const b = button('cb-vp-step', label);
-          b.innerHTML = `<i class="bi bi-caret-${icon}-fill"></i>`;
-          // From -9 to +9, skipping 0 (a reward of nothing).
-          b.addEventListener('click', deckChange((dd) => {
-            let v = dd.rewards[i].value + delta;
-            if (v === 0) v += delta;
-            dd.rewards[i].value = clamp(v, deckCfg.limits.vp_min, deckCfg.limits.vp_max);
-          }));
-          return b;
-        };
-        const steps = document.createElement('div');
-        steps.className = 'cb-vp-steps';
-        steps.append(step(1, 'More victory points', 'up'), step(-1, 'Fewer victory points', 'down'));
-        group.append(chip, steps);
-        row.appendChild(group);
-      });
-    });
-    $('cb-deck-reward-count').textContent = `${d.rewards.length} / ${deckCfg.limits.rewards}`;
-    document.querySelectorAll('#cb-deck-reward-add .cb-reward-add').forEach(btn => {
-      btn.disabled = d.rewards.length >= deckCfg.limits.rewards;
-    });
-  }
-
   // ── Start ─────────────────────────────────────────────────────────────────
-  CardText.setIcons(config.deck.inline_icons);   // before anything lays text out
+  if (config.deck) CardText.setIcons(config.deck.inline_icons);   // before anything lays text out
   if (config.notice) alertBox('warning', [config.notice]);
   render();
+  introduceStep();
+  // The card's controls follow its size.
+  if (window.ResizeObserver) new ResizeObserver(() => renderUI()).observe(wrap);
   // The title's fit is measured in its font, which may load after the first draw.
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => render());
   // Wrapped text is measured in its faces: lay it out again once they're in.

@@ -4,10 +4,14 @@
     padding: 1.25rem 1.5rem;
 }
 .deck-header-back { flex: 0 0 auto; width: 110px; }
+/* Rounded like a real card, as in the Card Builder's preview (card_builder.css
+   .cb-card-wrap): the radius is a share of the card's size, so it scales with it.
+   The image keeps its own shape, so the corners fall on the card itself. */
 .deck-header-back img, .deck-header-noback {
-    display: block; width: 100%; aspect-ratio: 5 / 7; object-fit: contain;
-    border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+    display: block; width: 100%; height: auto;
+    border-radius: 3.5% / 2.53%; box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
 }
+.deck-header-noback { aspect-ratio: 5 / 7; }
 .deck-header-noback {
     display: flex; align-items: center; justify-content: center;
     background: var(--bs-secondary-bg, #e9ecef); color: #adb5bd; font-size: 1.6rem; box-shadow: none;

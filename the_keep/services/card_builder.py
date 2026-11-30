@@ -14,8 +14,9 @@ Design shape (coordinates are 0-1 fractions of the card, measured from the top
 left like SVG; sizes are points on the 180 x 249.12 pt card):
 
     {"v": 1, "format": "custom",
-     "background": {"color": "#ffffff", "image": null | key,
-                    "offset": 0.5},                  # see cover_rect
+     "background": {"color": "#808080", "image": null | key,
+                    "offset": 0.5},                  # always grey and centred:
+                                                     # see cover_rect
      "elements": [                                   # drawn bottom to top
         {"id": "art", "type": "image", "image": key | null,
          "x": 0.08, "y": 0.16, "w": 0.84},           # top left, width; height
@@ -25,7 +26,8 @@ left like SVG; sizes are points on the 180 x 249.12 pt card):
 
 Art is placed whole, like a FactionSheet's character images: moved, and scaled
 with its shape kept; the card's edge trims whatever hangs off it. The background
-image covers the card. The art and background geometry and the title fit are
+image covers the card, centred; without one the card is grey (DEFAULT_BACKGROUND,
+the Map Builder's MAP_BLANK). The art and background geometry and the title fit are
 mirrored in card_builder.js (art_rect, cover_rect, fitted_size): change them in
 both places. See docs/card-builder.md.
 """
@@ -41,7 +43,7 @@ from . import card_deck, card_text
 
 DESIGN_VERSION = 1
 # Bump to re-render every built card (the fingerprint includes it).
-CARD_BUILDER_RENDER_VERSION = 3
+CARD_BUILDER_RENDER_VERSION = 5
 
 # A ceiling on stored source images per card, not a choice offered to users: the
 # builder has one image per slot (background, art), and later formats may add a
@@ -58,11 +60,12 @@ ART_MIN_W, ART_MAX_W = 0.1, 2.5  # art width, card widths
 ART_PLACEHOLDER_ASPECT = 0.75   # height/width of the empty art frame (editor only)
 TITLE_MARGIN = 0.06             # title keeps this card fraction clear each side
 
-DEFAULT_BACKGROUND = '#808080'   # grey: easier to see the card against than white
+# A card without art is this grey (the Map Builder's MAP_BLANK): there's no
+# colour choice, the art or the grey.
+DEFAULT_BACKGROUND = '#808080'
 DEFAULT_TEXT_COLOR = '#000000'
-# Colour presets; the faction's or post's own colour joins each set (swatches()),
-# and the colour picker gives any other.
-BACKGROUND_SWATCHES = [('#ffffff', 'White'), ('#808080', 'Grey'), ('#000000', 'Black')]
+# The title's colour presets; the faction's or post's own colour joins them
+# (swatches()), and the colour picker gives any other.
 TITLE_SWATCHES = [('#000000', 'Black')]
 # The title's font toggle: (design font, label). Plain Baskerville stays in FONTS
 # for body text; titles use the bold.
@@ -78,18 +81,14 @@ FONTS = {
 # The card formats (templates). A card's format is chosen before the builder
 # opens (the deck page's "what kind of card?" chooser, card_format_picker.html)
 # and can't change after. `steps` are its builder steps, in order
-# (card_builder.js STEP_INFO names them); `labels` renames a step for the format
-# (the Deck's background step is its Art). `icon` and `hint` (one sentence) are
-# for the chooser, which lists the ready ones.
+# (card_builder.js STEP_INFO names and explains them). `icon` and `hint` (one
+# sentence) are for the chooser, which lists the ready ones.
 FORMATS = [
     {'key': 'custom', 'label': 'Custom', 'ready': True, 'icon': 'bi-palette',
-     'steps': ['background', 'content', 'review'],
+     'steps': ['layout', 'text', 'review'],
      'hint': 'A title and a piece of art, placed wherever you like.'},
     {'key': 'deck', 'label': 'Deck', 'ready': True, 'icon': 'bi-collection',
-     'steps': ['card', 'text', 'background', 'review'],
-     'labels': {'background': {'name': 'Art', 'heading': 'Art',
-                               'hint': 'The card\'s art fills the card behind the bars and boxes. '
-                                       'Drag it to position it.'}},
+     'steps': ['layout', 'text', 'review'],
      'hint': 'A suited card for a shared deck, with a crafting cost, an effect or a reward.'},
     {'key': 'vagabond', 'label': 'Vagabond', 'ready': False, 'hint': 'Vagabond character card.'},
     {'key': 'captain', 'label': 'Captain', 'ready': False, 'hint': 'Captain card.'},
@@ -236,9 +235,10 @@ def clean_design(raw, image_keys):
         'v': DESIGN_VERSION,
         'format': raw.get('format') if raw.get('format') in FORMAT_KEYS else None,
         'background': {
-            'color': _color(background.get('color'), DEFAULT_BACKGROUND),
+            # Always grey and centred: the builder has no colour or position for it.
+            'color': DEFAULT_BACKGROUND,
             'image': _image_key(background.get('image'), image_keys),
-            'offset': _num(background.get('offset'), 0.5, 0, 1),
+            'offset': 0.5,
         },
         'elements': [],
     }
@@ -529,7 +529,8 @@ def deck_config():
                    'instruction': card_deck.INSTRUCTION_MAX, 'text': card_deck.TEXT_MAX},
         'default_instruction': card_deck.DEFAULT_INSTRUCTION,
         'side_cost_icon': card_deck.SIDE_COST_ICON, 'side_cost_stagger': card_deck.SIDE_COST_STAGGER,
-        'top_cost_pad': card_deck.TOP_COST_PAD, 'top_cost_icon': card_deck.TOP_COST_ICON,
+        'top_cost_board_h': card_deck.TOP_COST_BOARD_H, 'top_cost_icon': card_deck.TOP_COST_ICON,
+        'top_cost_pad': card_deck.TOP_COST_PAD,
         'top_cost_dy': card_deck.TOP_COST_DY,
         'side_board_suit': card_deck.SIDE_BOARD_SUIT,
         # The Forge rich-text editor's buttons the description offers, and its
@@ -542,7 +543,7 @@ def deck_config():
     }
 
 
-def builder_config(card, *, urls, back_url, theme_color=None, notice=None):
+def builder_config(card, *, urls, back_url, theme_color=None, notice=None, show_intros=False):
     """The JSON the builder page reads (json_script 'card-builder-config')."""
     w, h = card_size()
     images = list(card.design_images.all())
@@ -552,12 +553,11 @@ def builder_config(card, *, urls, back_url, theme_color=None, notice=None):
         'design': design,
         'images': [image_payload(i) for i in images],
         'front_url': card.front_image.url if card.front_image else None,
-        # The formats' steps and labels (the card's own format is fixed).
+        # The formats' steps (the card's own format is fixed).
         'formats': FORMATS,
         'deck': deck_config(),
         'fonts': list(FONTS),
-        'swatches': {'background': swatches(BACKGROUND_SWATCHES, theme_color),
-                     'title': swatches(TITLE_SWATCHES, theme_color)},
+        'swatches': {'title': swatches(TITLE_SWATCHES, theme_color)},
         'title_fonts': [{'font': f, 'label': label} for f, label in TITLE_FONTS],
         'limits': {
             'images': MAX_DESIGN_IMAGES, 'size_min': SIZE_MIN, 'size_max': SIZE_MAX,
@@ -567,5 +567,7 @@ def builder_config(card, *, urls, back_url, theme_color=None, notice=None):
         },
         'back_url': back_url,
         'notice': notice,
+        # Each step's card opens by itself until the user's first saved card.
+        'show_intros': show_intros,
         **urls,
     }

@@ -1,7 +1,7 @@
 /* Click a card on a deck page to see it zoomed in a modal
    (includes/card_zoom_modal.html). A card is any .card-hover element with
-   data-card-id, -name, -text, -image, -tags (JSON) and, optionally, -faqs (JSON
-   [{q, a}]). Clicks on its buttons (Edit, Delete) don't open it. A page opened
+   data-card-id, -name, -text, -image and, optionally, -faqs (JSON [{q, a}]);
+   its tags are the .lg-faction-icon images in it. Clicks on its buttons (Edit, Delete) don't open it. A page opened
    with ?highlight_card=<id> opens that card. */
 (function () {
   'use strict';
@@ -27,13 +27,14 @@
     $('card-detail-text').textContent = text;
     $('card-detail-text-container').style.display = text ? 'block' : 'none';
 
+    // The card's own tag icons (the row draws them with their real static URLs).
     const tags = $('card-detail-tags');
     tags.textContent = '';
-    for (const tag of parse(d.cardTags)) {
+    for (const icon of card.querySelectorAll('img.lg-faction-icon')) {
       const img = document.createElement('img');
       img.className = 'lg-faction-icon';
-      img.src = `${modal.dataset.tagBase}${tag}_Tag.png`;
-      img.alt = `${tag} Tag`;
+      img.src = icon.src;
+      img.alt = icon.alt;
       img.style.margin = '0 8px';
       tags.appendChild(img);
     }

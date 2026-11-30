@@ -3218,8 +3218,8 @@ class CardBuilderDesignTests(TestCase):
     def test_ready_formats_and_their_steps(self):
         self.assertEqual([f['key'] for f in cb.ready_formats()], ['custom', 'deck'])
         self.assertTrue(all(f['hint'] and f['icon'] for f in cb.ready_formats()))
-        deck = next(f for f in cb.FORMATS if f['key'] == 'deck')
-        self.assertEqual(deck['steps'], ['card', 'text', 'background', 'review'])
+        for f in cb.ready_formats():
+            self.assertEqual(f['steps'], ['layout', 'text', 'review'])
         self.assertEqual(cb.ready_format('deck'), 'deck')
         self.assertIsNone(cb.ready_format('vagabond'))
 
@@ -3248,13 +3248,11 @@ class CardBuilderDesignTests(TestCase):
         self.assertTrue(cb.clean_design(too_many, set())[1])
 
     def test_colour_presets_add_the_theme_colour(self):
-        base = [('#ffffff', 'White'), ('#808080', 'Grey'), ('#000000', 'Black')]
-        bg = cb.BACKGROUND_SWATCHES
-        self.assertEqual([(s['color'], s['label']) for s in cb.swatches(bg)], base)
-        self.assertEqual(cb.swatches(bg, '#5F788A')[-1], {'color': '#5f788a', 'label': 'Theme colour'})
-        self.assertEqual(len(cb.swatches(bg, '#FFFFFF')), 3)   # already a preset
-        self.assertEqual(len(cb.swatches(bg, 'not a colour')), 3)
-        self.assertEqual([s['color'] for s in cb.swatches(cb.TITLE_SWATCHES, '#5F788A')], ['#000000', '#5f788a'])
+        title = cb.TITLE_SWATCHES
+        self.assertEqual([(s['color'], s['label']) for s in cb.swatches(title)], [('#000000', 'Black')])
+        self.assertEqual(cb.swatches(title, '#5F788A')[-1], {'color': '#5f788a', 'label': 'Theme colour'})
+        self.assertEqual(len(cb.swatches(title, '#000000')), 1)   # already a preset
+        self.assertEqual(len(cb.swatches(title, 'not a colour')), 1)
 
     def test_cover_rect_covers_the_box_and_slides_on_one_axis(self):
         self.assertEqual(cb.cover_rect((10, 20, 100, 50), 400, 400), (10, -5, 100, 100))
@@ -3264,12 +3262,13 @@ class CardBuilderDesignTests(TestCase):
         # Wider: left/right only.
         self.assertEqual(cb.cover_rect((0, 0, 50, 50), 200, 100, offset=1), (-50, 0, 100, 50))
 
-    def test_background_offset_is_cleaned(self):
+    def test_background_is_grey_and_centred(self):
+        # No colour or position to choose: the art (centred) or the grey.
         raw = cb.default_design()
-        raw['background']['offset'] = 4
-        self.assertEqual(cb.clean_design(raw, set())[0]['background']['offset'], 1)
-        del raw['background']['offset']
-        self.assertEqual(cb.clean_design(raw, set())[0]['background']['offset'], 0.5)
+        raw['background'].update(color='#ff0000', offset=0.9)
+        background = cb.clean_design(raw, set())[0]['background']
+        self.assertEqual((background['color'], background['offset']), (cb.DEFAULT_BACKGROUND, 0.5))
+        self.assertEqual(cb.DEFAULT_BACKGROUND, '#808080')
 
     def test_art_keeps_its_shape(self):
         art = {'x': 0.1, 'y': 0.2, 'w': 0.5}
@@ -3345,7 +3344,8 @@ class KeepCardBuilderTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['config']['design']['elements'][1]['text'], 'Old')
         self.assertContains(response, '<span id="cb-page-title">Old</span>')
-        self.assertEqual(response.context['config']['swatches']['background'][-1]['color'], '#123456')
+        self.assertNotIn('background', response.context['config']['swatches'])
+        self.assertTrue(response.context['config']['show_intros'])
         self.assertEqual(response.context['config']['swatches']['title'][-1]['color'], '#123456')
         self.assertContains(response, 'data-font="Baskerville-Bold"')
         self.assertContains(response, 'card-builder-config')
@@ -3359,6 +3359,13 @@ class KeepCardBuilderTests(TestCase):
         self.assertRedirects(self.client.get(self.url),
                              reverse('onboard-user', args=['tester']) + '?next=' + self.url,
                              fetch_redirect_response=False)
+
+    def test_first_saved_card_stops_the_step_cards(self):
+        self.client.post(reverse('card-builder-start', args=[self.card.pk]), {'format': 'deck'})
+        self.assertTrue(self.client.get(self.url).context['config']['show_intros'])
+        self.assertEqual(self._save(cb.default_design('deck', title='Fox')).status_code, 200)
+        self.assertTrue(Profile.objects.get(user=self.user).card_builder_onboard)
+        self.assertFalse(self.client.get(self.url).context['config']['show_intros'])
 
     def test_save_renders_the_front_and_names_the_card(self):
         old_path = self.card.front_image.path
@@ -3435,6 +3442,14 @@ class KeepCardBuilderTests(TestCase):
         self.card.refresh_from_db()
         self.assertEqual(self.card.name, 'Shield')
         self.assertEqual(self.card.design['deck']['rewards'], [{'kind': 'image', 'image': key}])
+        # A second reward goes first (drawn on the left, by the builder's add button).
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png('r2.png', (40, 20)), 'slot': 'reward',
+                                     'design': json.dumps(self.card.design)}, HTTP_ACCEPT='application/json')
+        key2 = response.json()['image']['key']
+        self.card.refresh_from_db()
+        self.assertEqual([r['image'] for r in self.card.design['deck']['rewards']], [key2, key])
+        self.card.design['deck']['rewards'] = [{'kind': 'image', 'image': key}]   # back to one, for the suit below
         # The custom suit's image: sets the suit to custom; its tags drop the suit.
         response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
                                     {'image': _card_png('s.png', (30, 30)), 'slot': 'suit',
@@ -3823,12 +3838,18 @@ class CardDeckTests(TestCase):
         self.assertIn('reward-2', reward)
         self.assertIn('reward-comma-1', reward)
 
-    def test_boards_follow_cost_count_and_suit_at_native_size(self):
+    def test_boards_follow_cost_count_and_suit(self):
         for n in range(1, cdeck.MAX_COST + 1):
             with self.subTest(costs=n):
-                top = self._pieces(self._deck(cost=['mouse'] * n))['top-plank']
+                pieces = self._pieces(self._deck(cost=['mouse'] * n))
+                top = pieces['top-plank']
                 self.assertEqual(top['src'], f'plank/top/{n}')
-                self.assertEqual((top['w'], top['h']), cdeck._asset_dims(f'plank/top/{n}'))
+                # A fixed height, its width from its art's shape (scaled, not stretched),
+                # and its icons one fixed size.
+                native_w, native_h = cdeck._asset_dims(f'plank/top/{n}')
+                self.assertEqual(top['h'], cdeck.TOP_COST_BOARD_H)
+                self.assertAlmostEqual(top['w'] / top['h'], native_w / native_h)
+                self.assertEqual(pieces['top-cost-0']['w'], cdeck.TOP_COST_ICON)
         self.assertEqual(self._pieces(self._deck(suit='bird', cost=['mouse']))['side-plank']['src'], 'plank/side/bird')
         self.assertEqual(self._pieces(self._deck(suit='frog', cost=['mouse']))['side-plank']['src'], 'plank/side/bird')
 

@@ -1,0 +1,113 @@
+/* Pieces shared by the Map Builder (map_builder.html) and the Card Builder
+   (card_builder.html): the art upload box, the red × badge, the white popover
+   and its row of choices, and the card introducing each step with its "i"
+   button. Each builder keeps its own layout around them. */
+
+/* ── Popover: white, rounded, with an arrow at --bu-arrow-x ── */
+.bu-pop {
+    position: absolute; z-index: 5; top: 0; left: 0;
+    background: #fff; border-radius: 12px; padding: 6px 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .12);
+    opacity: 0; transform: translateY(4px) scale(.96); pointer-events: none;
+    transition: opacity .12s ease, transform .12s ease;
+}
+.bu-pop.show { opacity: 1; transform: none; pointer-events: auto; }
+.bu-pop.below { transform-origin: top center; }
+/* The arrow points at what the popover edits. */
+.bu-pop::after {
+    content: ''; position: absolute; left: var(--bu-arrow-x, var(--mb-arrow-x, 50%)); bottom: -6px;
+    width: 12px; height: 12px; margin-left: -6px; background: #fff;
+    transform: rotate(45deg); box-shadow: 3px 3px 4px rgba(0, 0, 0, .08);
+}
+.bu-pop.below::after { bottom: auto; top: -6px; box-shadow: -3px -3px 4px rgba(0, 0, 0, .06); }
+.bu-pop.no-arrow::after { display: none; }
+
+/* ── A row of choices: faded until chosen (.selected) ── */
+.bu-pick { display: flex; align-items: center; gap: 6px; }
+.bu-pick button { border: 0; background: none; padding: 0; line-height: 0; }
+.bu-pick img {
+    width: 30px; height: 30px; filter: grayscale(1); opacity: .55; transform: scale(1);
+    transition: filter .15s ease, opacity .15s ease, transform .15s ease;
+}
+.bu-pick button:hover img { opacity: .8; }
+.bu-pick button.selected img { filter: none; opacity: 1; transform: scale(1.2); }
+
+/* ── Red × badge ──
+   Drawn as one SVG (includes/builder_x.html): a faint ring, a white border, the
+   red disc and the ×, so they stay centred on each other wherever the button
+   lands (a CSS circle and a separate icon can render half a pixel apart). */
+.bu-x {
+    width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none;
+    display: inline-flex; align-items: center; justify-content: center; line-height: 0;
+}
+.bu-x svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.bu-x .bu-x-ring { fill: rgba(0, 0, 0, .15); }
+.bu-x .bu-x-disc { fill: #dc3545; stroke: #fff; stroke-width: 2; transition: fill .12s ease; }
+.bu-x .bu-x-cross { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
+.bu-x:hover .bu-x-disc, .bu-x:focus-visible .bu-x-disc { fill: #bb2d3b; }
+.bu-x:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 2px; }
+.bu-x.bu-x-sm { width: 20px; height: 20px; }
+
+/* ── Art upload box (click, or drop a file on it) ── */
+.bu-upload-wrap { position: relative; display: flex; min-height: 0; }
+.bu-upload {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    padding: 16px; text-align: center; color: #6c757d; background: rgba(255, 255, 255, .25);
+    border: 3px dashed rgba(73, 80, 87, .45); border-radius: 24px;
+    transition: border-color .15s ease, background-color .15s ease;
+}
+.bu-upload:hover, .bu-upload:focus-visible, .bu-upload.is-drop {
+    border-color: var(--bs-primary, #0d6efd); background: rgba(13, 110, 253, .08); outline: none;
+}
+/* No art yet (the grey board or card): light text and border, so the
+   instructions read on the grey. */
+.bu-upload:not(.is-art) { color: #f1f3f5; border-color: rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .08); }
+.bu-upload:not(.is-art) .bu-upload-title { color: #fff; }
+.bu-upload:not(.is-art) .bu-upload-note { text-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.bu-upload:not(.is-art):hover, .bu-upload:not(.is-art):focus-visible, .bu-upload:not(.is-art).is-drop {
+    border-color: #fff; background: rgba(255, 255, 255, .16);
+}
+/* Over the art, the area is lighter so its text stays readable. */
+.bu-upload.is-art { background: rgba(255, 255, 255, .72); border-color: rgba(255, 255, 255, .95); color: #495057; }
+.bu-upload.is-art:hover, .bu-upload.is-art:focus-visible, .bu-upload.is-art.is-drop {
+    background: rgba(255, 255, 255, .85); border-color: var(--bs-primary, #0d6efd);
+}
+.bu-upload .bu-upload-icon {
+    width: 84px; height: 84px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255, 255, 255, .9); font-size: 2.3rem; color: var(--bs-primary, #0d6efd);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .12); transition: transform .15s ease;
+}
+.bu-upload:hover .bu-upload-icon, .bu-upload.is-drop .bu-upload-icon { transform: scale(1.06); }
+.bu-upload .bu-upload-title { font-family: 'Luminari', serif; font-size: 1.25rem; color: #343a40; }
+.bu-upload .bu-upload-note { font-size: .85rem; }
+/* The red × in the box's top-right corner clears the art. */
+.bu-upload-clear { position: absolute; top: -10px; right: -10px; z-index: 1; }
+@media (max-width: 575.98px) {
+    .bu-upload { gap: 4px; padding: 8px; border-width: 2px; border-radius: 14px; }
+    .bu-upload .bu-upload-icon { width: 44px; height: 44px; font-size: 1.3rem; }
+    .bu-upload .bu-upload-title { font-size: 1rem; }
+    .bu-upload .bu-upload-note { display: none; }
+}
+/* A smaller box (the Card Builder's art area). */
+.bu-upload-compact .bu-upload { gap: 6px; padding: 10px; border-radius: 18px; }
+.bu-upload-compact .bu-upload .bu-upload-icon { width: 56px; height: 56px; font-size: 1.6rem; }
+.bu-upload-compact .bu-upload .bu-upload-title { font-size: 1.1rem; }
+.bu-upload-compact .bu-upload .bu-upload-note { font-size: .78rem; }
+
+/* ── The step's "i" button, and the card introducing each step ── */
+.bu-info { border: 0; background: none; padding: 0; color: #6c757d; font-size: 1.1rem; line-height: 1; }
+.bu-info:hover, .bu-info:focus-visible { color: var(--bs-primary, #0d6efd); }
+.bu-step-card {
+    position: fixed; inset: 0; z-index: 1055; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(0, 0, 0, .35); backdrop-filter: blur(2px);
+    opacity: 0; pointer-events: none; transition: opacity .18s ease;
+}
+.bu-step-card.show { opacity: 1; pointer-events: auto; }
+.bu-step-card-box {
+    max-width: 420px; width: 100%; background: #fff; border-radius: 16px; padding: 28px 28px 22px;
+    text-align: center; box-shadow: 0 16px 48px rgba(0, 0, 0, .25);
+    transform: translateY(8px) scale(.96); transition: transform .18s ease;
+}
+.bu-step-card.show .bu-step-card-box { transform: none; }
+.bu-step-card-box h3 { font-family: 'Luminari', serif; margin-bottom: .75rem; }
+.bu-step-card-box p { font-family: 'Baskerville', serif; font-weight: normal; margin-bottom: 1.25rem; }

@@ -30,6 +30,11 @@
     const L = cfg.layout, C = cfg.colors, A = cfg.assets;
     const deck = design.deck;
     const items = [];
+    // Where the editable parts sit, for the builder's controls over the card
+    // (card_builder.js), including the empty ones that draw nothing: the suit
+    // circle, the box, the title, the text, the rewards and the costs. Points,
+    // like the items. Not drawn, and not part of the server's display list.
+    const anchors = items.anchors = { costs: [] };
 
     const dims = (name) => (A[name] ? [A[name].w, A[name].h] : null);
     const size = (name, fw, fh) => dims(name) || [fw, fh];
@@ -85,6 +90,7 @@
     // card_deck._suit_circle
     const suitCircle = () => {
       const c = L.circle, r = c.r * W, cx = c.cx * W, cy = c.cy * H;
+      anchors.circle = { cx, cy, r };
       if (deck.suit !== CUSTOM) {
         img('suit', `suit/${deck.suit}`, cx - r, cy - r, 2 * r, 2 * r);
         return;
@@ -118,9 +124,12 @@
       return Math.max(spec.min, size);
     };
     const barTitle = () => {
-      if (!deck.title) return;
       const b = L.bar_title;
-      const sz = scaledSize(deck.title, (b.right - b.left) * W, b);
+      anchors.title = { where: 'bar', left: b.left * W, right: b.right * W, baseline: b.baseline * H,
+                        size: deck.title ? scaledSize(deck.title, (b.right - b.left) * W, b) : b.size,
+                        spacing: b.spacing };
+      if (!deck.title) return;
+      const sz = anchors.title.size;
       text('bar-title', deck.title, 'lum', sz, b.right * W, b.baseline * H, 'end', cfg.ink, b.spacing * sz);
     };
     const reward = (key, kind, src, x, y, sz) => {
@@ -176,10 +185,29 @@
       const contentH = tSize + gap + bodyH;
       let y = iy + Math.max(ih - contentH, 0) / 2;
       const clip = [x0, y0, bw, bh];
+      anchors.box = { x: x0, y: y0, w: bw, h: bh, ix, iy, iw, ih };
+      if (title !== null) {   // a card with a cost: the title sits at the top of the box's content
+        anchors.title = { where: 'box', x: ix, w: iw, top: y, size: tSize || L.title.size, spacing: L.title.spacing,
+                          empty: !title, box: [y0, y0 + bh] };
+      }
       if (title) {
         text('title', title, 'lum', tSize, x0 + bw / 2, y + T().ASCENT * tSize, 'middle', cfg.ink,
              L.title.spacing * tSize);
         y += tSize + gap;
+      }
+      // Where the body is drawn (or, empty, would start). Whether each part is
+      // empty is passed on: the builder moves an empty part's field clear of the
+      // others, and leaves the drawn ones where they are.
+      if (body[0] === 'para') {
+        anchors.text = { x: ix, top: y, w: iw, h: room, empty: !(laid && laid.lines.length),
+                         size: laid && laid.lines.length ? laid.size : L.text.size };
+      }
+      if (body[0] === 'rewards') {
+        // The rewards row (the "+" goes at its start, or before a lone reward)
+        // and the instruction beside it, also while they're empty.
+        const sz = Math.min(L.rewards.icon * W, room);
+        anchors.rewards = { y, icon: sz, cx: x0 + bw / 2, items: [], instruction: null,
+                            empty: !rewards.length && !(instr && instr.lines.length) };
       }
       if (laid && laid.lines.length) {
         para('text', laid, ix, y, iw, clip);
@@ -194,6 +222,7 @@
           + (instrW && rewards.length ? rgap + instrW : instrW);
         let x = x0 + bw / 2 - rowW / 2;
         rewards.forEach(([kind, src], i) => {
+          anchors.rewards.items.push({ x, y, s: icon, kind, index: i });
           reward(`reward-${i + 1}`, kind, src, x, y, icon);
           x += icon;
           if (i < rewards.length - 1) {
@@ -205,7 +234,16 @@
           if (rewards.length) x += rgap;
           // "Then discard." reads as a block of its own: its lines align left.
           para('instruction', instr, x, y + (icon - instr.height) / 2, instrW, clip, 'left');
+          anchors.rewards.instruction = { x, top: y + (icon - instr.height) / 2, w: R.instruction_w * W,
+                                          h: instr.height, size: instr.size };
         }
+      }
+      if (anchors.rewards && !anchors.rewards.instruction) {
+        // No instruction yet: its place, after the rewards (or the row's middle).
+        const R = L.rewards, a = anchors.rewards, last = a.items[a.items.length - 1];
+        const x = last ? last.x + last.s + R.gap * W : a.cx - R.instruction_w * W / 2;
+        a.instruction = { x, top: a.y + (a.icon - R.instruction_size) / 2, w: R.instruction_w * W,
+                          h: R.instruction_size, size: R.instruction_size };
       }
     };
     // card_deck._costs: the top board for the count, the suit's side board with
@@ -215,14 +253,17 @@
       const n = cost.length;
       const t = L.top_cost;
       let name = `plank/top/${n}`;
+      // card_deck._costs: its art's shape at the fixed height; the icons a fixed size.
       let [w, h] = size(name, n * t.fallback_slot * W, t.fallback_h * H);
+      [w, h] = [w * cfg.top_cost_board_h / h, cfg.top_cost_board_h];
       let x = t.right * W - w, y = t.top * H;
       art('top-plank', name, x, y, w, h, C.plank, C.plank_edge, 0.6, 1.5);
-      let icon = h * cfg.top_cost_icon;
+      let icon = cfg.top_cost_icon;
       const innerX = x + cfg.top_cost_pad * w, innerW = w * (1 - 2 * cfg.top_cost_pad);
       cost.forEach((c, i) => {
         const cx = innerX + innerW * (i + 0.5) / n;
         costIcon(`top-cost-${i}`, c, cx - icon / 2, y + (h - icon) / 2 + cfg.top_cost_dy * h, icon);
+        anchors.costs.push({ x: cx - icon / 2, y: y + (h - icon) / 2 + cfg.top_cost_dy * h, s: icon, index: i });
       });
       const s = L.side_cost;
       const suit = cfg.side_board_suit[deck.suit] || deck.suit;
@@ -242,12 +283,13 @@
     const hasCost = deck.cost.length > 0;
     const body = deck.body === 'reward' ? ['rewards', drawableRewards(), deck.instruction] : ['para', deck.text];
     const style = cfg.box_style[deck.type][hasCost ? 'cost' : 'none'];
+    anchors.bar = { h: L.bar.h * H };
     if (hasCost) {
       costs();
       fixedBox(L.box, style, deck.title, body);
     } else {
       barTitle();
-      fixedBox(deck.type === 'instant' ? L.instant_box : L.persistent_box, style, '', body);
+      fixedBox(deck.type === 'instant' ? L.instant_box : L.persistent_box, style, null, body);
     }
     return items;
   }

@@ -2,12 +2,12 @@
 <!-- Created with Inkscape (http://www.inkscape.org/) -->
 
 <svg
-   width="16.032372mm"
-   height="4.8933277mm"
+   width="17.375mm"
+   height="5.3031182mm"
    version="1.1"
-   viewBox="0 0 16.032372 4.8933276"
+   viewBox="0 0 17.375 5.3031181"
    id="svg11947"
-   sodipodi:docname="3_cost.svg"
+   sodipodi:docname="3.svg"
    inkscape:version="1.2.2 (b0a84865, 2022-12-01)"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
@@ -25,8 +25,8 @@
      inkscape:document-units="mm"
      showgrid="false"
      inkscape:zoom="2.5074531"
-     inkscape:cx="56.232357"
-     inkscape:cy="11.964331"
+     inkscape:cx="27.517962"
+     inkscape:cy="12.761954"
      inkscape:window-width="1309"
      inkscape:window-height="456"
      inkscape:window-x="0"
@@ -43,7 +43,7 @@
     </clipPath>
   </defs>
   <g
-     transform="translate(-96.896068,-146.03661)"
+     transform="matrix(1.0837448,0,0,1.0837448,-105.01061,-158.26642)"
      id="g11945">
     <g
        transform="matrix(0.35278,0,0,-0.35278,49.95,233.9)"

@@ -1,0 +1,7 @@
+{% comment %}
+The red × badge's drawing (builder_ui.css .bu-x), shared by the Map Builder and
+the Card Builder (card_builder.js X_SVG is the same markup). The ring, the white
+border, the red disc and the × are one SVG, so they stay centred on each other
+at any size or position (a CSS circle and a separate icon can land half a pixel
+apart).
+{% endcomment %}<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle class="bu-x-ring" cx="16" cy="16" r="17"/><circle class="bu-x-disc" cx="16" cy="16" r="15"/><path class="bu-x-cross" d="M12 12 L20 20 M20 12 L12 20"/></svg>

@@ -38,32 +38,24 @@
 #cb-progress.cb-names-short .cb-name-short { display: inline; }
 #cb-progress.cb-names-none .cb-step-name { display: none; }
 
-/* The step's title, centred above the card and the panel. */
+/* The step's title, centred above the card, with its "i" button. */
+.cb-title-row { display: flex; align-items: center; justify-content: center; gap: .5rem; }
 .cb-step-title { font-family: 'Luminari', serif; }
 
-/* Card on one side, the step on the other (stacked on narrow screens). */
-.cb-layout { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 992px) {
-    .cb-layout { grid-template-columns: minmax(300px, 440px) minmax(0, 1fr); align-items: start; }
-    /* Clear of the site's fixed navbar (main.css .navbar.fixed-top: 5rem). */
-    .cb-stage { position: sticky; top: 6rem; }
-}
+/* The card, centred, with the step's controls over it. */
+.cb-stage { position: relative; }
 .cb-card-wrap {
-    position: relative; width: 100%; max-width: 440px; margin: 0 auto;
+    position: relative; width: 100%; max-width: 460px; margin: 0 auto;
     aspect-ratio: 180 / 249.12;
     /* Rounded like a real card, in the preview only (the SVG's #cb-card-clip
        matches: 6.3 of the card's 180 width). The card's own background fills it. */
     border-radius: 3.5% / 2.53%;
     box-shadow: 0 4px 18px rgba(0, 0, 0, .18);
 }
-@media (max-width: 991.98px) { .cb-card-wrap { max-width: min(340px, 100%); } }
+.cb-actions { max-width: 460px; margin: 0 auto; }
 #cb-svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; -webkit-user-select: none; }
 /* No kerning or ligatures: ReportLab draws neither, so the widths match. */
 #cb-svg text { font-kerning: none; font-variant-ligatures: none; font-feature-settings: "kern" 0, "liga" 0; }
-#cb-svg .cb-text { cursor: ns-resize; }
-/* Background step: the background image slides along its overhanging axis. */
-#cb-svg.cb-slide-x { cursor: ew-resize; }
-#cb-svg.cb-slide-y { cursor: ns-resize; }
 #cb-svg .cb-empty-text { fill-opacity: .3; }
 #cb-svg .cb-hit { fill: transparent; cursor: move; }
 #cb-svg .cb-placeholder { fill: rgba(0, 0, 0, .05); stroke: rgba(0, 0, 0, .35); stroke-width: .5; stroke-dasharray: 3 2; }
@@ -82,157 +74,190 @@
 }
 .cb-card-wrap.cb-dropping .cb-drop-hint { display: flex; }
 
-/* Step panel */
-.cb-section { display: none; }
-.cb-section.active { display: block; }
-.cb-group { border: 1px solid var(--bs-border-color, #dee2e6); border-radius: .5rem; padding: .75rem 1rem; margin-bottom: 1rem; transition: border-color .2s, box-shadow .2s; }
-.cb-group.cb-current { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 .15rem rgba(13, 110, 253, .15); }
-.cb-group-title { font-size: 1rem; margin-bottom: .6rem; }
-.cb-swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, .15); padding: 0; }
-.cb-swatch.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 2px rgba(13, 110, 253, .3); }
 
-/* Two-way toggle (the title's font): a pill track, the chosen option filled. */
-.cb-toggle {
-    display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px;
-    background: #e9ecef; border-radius: 999px; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .08);
+/* ── The step's controls over the card (#cb-ui) ──
+   card_builder.js sets its font size to one card point in pixels, so sizes in
+   em are card points and the controls scale with the card. Each .cb-ctl is
+   placed in card fractions; only the current step's show (.cb-on). */
+#cb-ui { position: absolute; inset: 0; pointer-events: none; font-size: 2px; }
+#cb-ui .cb-ctl { position: absolute; display: none; pointer-events: auto; }
+#cb-ui .cb-ctl.cb-on { display: block; }
+#cb-ui .cb-ctl.cb-on.cb-flex { display: flex; }
+#cb-ui button { font-size: 13px; }
+
+/* The art box (shared .bu-upload), filling its place. */
+#cb-art-box .bu-upload-wrap { width: 100%; height: 100%; }
+#cb-art-box .bu-upload-clear { top: -8px; right: -8px; width: 26px; height: 26px; }
+#cb-art-box .bu-upload-note { font-size: .72rem; line-height: 1.25; }
+.cb-card-wrap.cb-small #cb-art-box .bu-upload-note { display: none; }
+
+/* Deck: the suit circle and the custom suit's colour dot. */
+.cb-suit-hit {
+    border: 0; padding: 0; border-radius: 50%; background: transparent; cursor: pointer;
+    box-shadow: 0 0 0 0 rgba(13, 110, 253, 0); transition: box-shadow .15s ease;
 }
-.cb-toggle-option {
-    border: 0; background: none; border-radius: 999px; padding: .3rem 1.1rem; color: #495057;
-    font-size: 1rem; line-height: 1.3; transition: background-color .2s ease, color .2s ease, box-shadow .2s ease;
+.cb-suit-hit:hover, .cb-suit-hit:focus-visible, .cb-suit-hit[aria-expanded="true"] {
+    outline: none; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 0 0 6px rgba(13, 110, 253, .55);
 }
-.cb-toggle-option:hover { color: #212529; }
-.cb-toggle-option.active { background: var(--bs-primary, #0d6efd); color: #fff; box-shadow: 0 2px 6px rgba(13, 110, 253, .35); }
-.cb-toggle-option:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 2px; }
-/* Each option in its own face. */
+.cb-suit-dot {
+    width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 3px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .3);
+}
+.cb-suit-dot:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 2px; }
+
+/* Choices in the popover: suits (round), rewards, colours. */
+#cb-pop { min-width: 0; }
+#cb-pop .bu-pick { flex-wrap: wrap; justify-content: center; max-width: 280px; }
+#cb-pop .bu-pick img { width: 34px; height: 34px; object-fit: contain; }
+#cb-pop .cb-round img { border-radius: 50%; object-fit: cover; }
+#cb-pop .cb-upload-choice {
+    width: 34px; height: 34px; border-radius: 50%; border: 2px dashed #adb5bd; color: #495057;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; line-height: 1;
+}
+#cb-pop .cb-upload-choice:hover { border-color: var(--bs-primary, #0d6efd); color: var(--bs-primary, #0d6efd); }
+#cb-pop .cb-pop-title { font-size: .8rem; font-weight: 600; color: #495057; text-align: center; margin: 2px 4px 6px; }
+#cb-pop .cb-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: center; max-width: 220px; }
+.cb-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, .15); padding: 0; }
+.cb-swatch.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 2px rgba(13, 110, 253, .3); }
+#cb-pop input[type="color"], .cb-title-colors input[type="color"] {
+    width: 26px; height: 26px; padding: 0; border: 2px solid rgba(0, 0, 0, .15); border-radius: 50%; background: none;
+    cursor: pointer;
+}
+/* "Any colour": a rainbow ring, so it doesn't read as one more preset. */
+#cb-pop input[type="color"], .cb-title-colors input[type="color"] {
+    border: 2px solid transparent;
+    background: conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00) border-box;
+}
+#cb-pop input[type="color"]::-webkit-color-swatch-wrapper, .cb-title-colors input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+#cb-pop input[type="color"]::-webkit-color-swatch, .cb-title-colors input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+
+/* Deck: the crafting cost bar (a popover-style card under the top bar). */
+.cb-cost-bar {
+    background: #fff; border-radius: 12px; padding: 4px 6px; gap: 4px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .12);
+}
+#cb-ui .cb-cost-bar.cb-on { display: flex; }
+.cb-cost-bar img { width: 24px; height: 24px; filter: none; opacity: 1; }
+.cb-cost-bar button:disabled img { filter: grayscale(1); opacity: .35; }
+.cb-cost-bar button:not(:disabled):hover img { transform: scale(1.15); }
+.cb-cost-clear { margin-right: 2px; padding-right: 6px !important; border-right: 1px solid #e9ecef !important; }
+/* The crafting-off icon (red in its own file): faded, not greyed, with no cost to clear. */
+.cb-cost-bar .cb-cost-clear:disabled img { filter: none; opacity: .35; }
+
+/* Red × badges on the card's costs and rewards. */
+.cb-mark-x { position: absolute; pointer-events: auto; }
+#cb-ui #cb-cost-marks, #cb-ui #cb-reward-marks { inset: 0; pointer-events: none; }
+#cb-ui #cb-cost-marks.cb-on, #cb-ui #cb-reward-marks.cb-on { display: block; }
+
+/* Pills: instant / persistent, effect / reward, the title's font. */
+.cb-pill {
+    display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px;
+    background: rgba(255, 255, 255, .92); border-radius: 999px; box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
+}
+#cb-ui .cb-pill.cb-on { display: inline-grid; }
+.cb-pill button {
+    border: 0; background: none; border-radius: 999px; padding: .15rem .7rem; color: #495057;
+    font-size: 12px !important; line-height: 1.3; white-space: nowrap;
+    transition: background-color .2s ease, color .2s ease;
+}
+.cb-pill button:hover { color: #212529; }
+.cb-pill button.active { background: var(--bs-primary, #0d6efd); color: #fff; }
+.cb-pill button:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 1px; }
 .cb-font-luminari { font-family: 'cb-luminari', serif; }
 .cb-font-baskerville-bold { font-family: 'cb-baskerville-bold', serif; }
 
-/* Image slots: one image (or none) each for the background and the art */
-.cb-slot { display: flex; align-items: center; gap: .75rem; }
-.cb-slot-thumb {
-    flex: 0 0 auto; width: 64px; height: 64px; border-radius: .4rem; overflow: hidden;
-    border: 2px dashed var(--bs-border-color, #dee2e6); background: #f8f9fa center / cover no-repeat;
-    display: flex; align-items: center; justify-content: center; color: #adb5bd; font-size: 1.3rem;
+/* Text typed on the card, in its own faces. Not being edited, the field shows
+   only its dashed outline over the card's drawn text; being edited, its own
+   text shows (and the card's is hidden). */
+.cb-field {
+    outline: 1.5px dashed rgba(13, 110, 253, .75); outline-offset: 2px; border-radius: 2px;
+    color: transparent; caret-color: #1b1b1b; cursor: text; white-space: pre-wrap; overflow-wrap: break-word;
+    font-kerning: none; font-variant-ligatures: none; font-feature-settings: "kern" 0, "liga" 0;
+    line-height: 1.15; background: transparent; overflow: hidden;
+    -webkit-user-select: text; user-select: text;
 }
-.cb-slot.cb-filled .cb-slot-thumb { border-style: solid; }
-.cb-slot.cb-filled .cb-slot-thumb .bi { display: none; }
-.cb-slot:not(.cb-filled) .cb-slot-remove, .cb-slot:not(.cb-filled) .cb-slot-reset { display: none; }
+.cb-field:hover { outline-color: var(--bs-primary, #0d6efd); background: rgba(13, 110, 253, .06); }
+.cb-field:focus { color: var(--cb-ink, #1b1b1b); caret-color: var(--cb-ink, #1b1b1b); outline: 2px solid var(--bs-primary, #0d6efd); background: rgba(255, 255, 255, .55); }
+.cb-field:not(:focus) img { opacity: 0; }
+.cb-field img.inline-icon { height: 1em; width: auto; vertical-align: -0.2em; }
+.cb-field:empty::before { content: attr(data-placeholder); color: rgba(27, 27, 27, .45); pointer-events: none; }
+.cb-field-left { text-align: left; }
+.cb-field strong { font-family: 'cb-baskerville-bold', serif; font-weight: normal; }
+.cb-field em { font-family: 'cb-baskerville-italic', serif; font-style: normal; }
+.cb-field em strong, .cb-field strong em { font-family: 'cb-baskerville-bolditalic', serif; }
+.cb-mini-toolbar, .cb-icon-picker { z-index: 30; }
+/* Typing the effect: its toolbar takes the Effect / Reward switch's place. */
+#cb-ui[data-editing="deck-text"] #cb-body { visibility: hidden; }
+
+.cb-overflow {
+    background: #dc3545; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 11px; white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .25);
+}
+
+/* Rewards: an empty reward slot ("+") to add one, arrows beside victory points. */
+.cb-add {
+    position: absolute; pointer-events: auto; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 2px dashed rgba(27, 27, 27, .4); border-radius: 18%;
+    background: rgba(255, 255, 255, .45); color: rgba(27, 27, 27, .75);
+    font-size: 15px !important; line-height: 1;
+    transition: border-color .15s ease, background-color .15s ease, color .15s ease, transform .15s ease;
+}
+.cb-add:hover, .cb-add:focus-visible, .cb-add[aria-expanded="true"] {
+    outline: none; border-style: solid; border-color: var(--bs-primary, #0d6efd);
+    background: rgba(255, 255, 255, .9); color: var(--bs-primary, #0d6efd); transform: scale(1.05);
+}
+.cb-vp-steps { position: absolute; display: flex; flex-direction: column; gap: 1px; pointer-events: auto; }
+.cb-vp-steps button {
+    width: 20px; height: 16px; border: 0; border-radius: 4px; padding: 0; line-height: 1; font-size: 11px !important;
+    background: rgba(255, 255, 255, .92); color: #212529; box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+}
+.cb-vp-steps button:hover { color: var(--bs-primary, #0d6efd); }
+.cb-vp-steps button:disabled { opacity: .4; }
+
+/* Custom: the placed art's ×, and the title's bar and grip. */
+.cb-title-bar {
+    background: #fff; border-radius: 12px; padding: 4px 6px; gap: 8px; align-items: center; white-space: nowrap;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .12);
+}
+#cb-ui .cb-title-bar.cb-on { display: flex; }
+.cb-title-bar .cb-pill { box-shadow: none; background: #e9ecef; }
+.cb-title-colors { display: flex; align-items: center; gap: 4px; }
+.cb-title-size { display: flex; align-items: center; gap: 2px; font-size: 12px; color: #495057; }
+.cb-title-size button {
+    width: 24px; height: 24px; border: 0; border-radius: 50%; background: #f1f3f5; padding: 0; line-height: 1;
+}
+.cb-title-size span { min-width: 3.2em; text-align: center; }
+.cb-title-grip {
+    width: 24px; height: 24px; border-radius: 50%; border: 0; background: #fff; color: #495057; padding: 0;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .25); cursor: ns-resize; touch-action: none; line-height: 1;
+}
+
 .cb-uploading { opacity: .6; pointer-events: none; }
 
-
-/* The title's colour presets line up with the font toggle beside them. */
-.cb-title-swatches { min-height: calc(1.3rem + .6rem + 6px); }
-
-/* Deck: the suit choice (the suits' tag images) */
-.cb-suits { display: flex; flex-wrap: wrap; gap: .6rem; }
-.cb-suit {
-    width: 52px; height: 52px; border-radius: 50%; padding: 0; border: 3px solid transparent;
-    background: none; transition: transform .15s ease, border-color .15s ease;
-}
-.cb-suit img { width: 100%; height: 100%; display: block; }
-.cb-suit:hover { transform: scale(1.06); }
-.cb-suit.active { border-color: var(--bs-primary, #0d6efd); box-shadow: 0 0 0 2px rgba(13, 110, 253, .25); }
-
-/* Deck: crafting cost, added in order and shown as a row */
-.cb-cost-add {
-    width: 38px; height: 38px; padding: 3px; border-radius: .4rem; border: 1px solid var(--bs-border-color, #dee2e6);
-    background: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700;
-}
-.cb-cost-add img { max-width: 100%; max-height: 100%; }
-.cb-cost-add:disabled { opacity: .4; }
-.cb-cost-row { display: flex; flex-wrap: wrap; gap: .35rem; min-height: 40px; padding: 4px; border-radius: .4rem; background: #f1e9dc; }
-.cb-cost-row:empty::before { content: 'No cost yet'; color: #8a7b66; font-size: .85rem; align-self: center; padding-left: .25rem; }
-.cb-cost-chip {
-    position: relative; width: 32px; height: 32px; padding: 2px; border: 0; border-radius: .3rem; background: #9a6a3f;
-    display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700;
-}
-.cb-cost-chip img { max-width: 100%; max-height: 100%; }
-.cb-cost-chip:hover::after {
-    content: '×'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(220, 53, 69, .75); border-radius: .3rem; color: #fff; font-size: 1.1rem;
-}
-
-/* Deck: rewards */
-.cb-reward + .cb-reward { margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--bs-border-color, #dee2e6); }
-.cb-reward .form-select, .cb-reward .cb-reward-vp { width: auto; }
-.cb-reward .cb-reward-vp { width: 5rem; }
-
-/* Deck: the custom suit, its colour dot and the colour popover */
-.cb-suit-custom-wrap { position: relative; }
-.cb-suit-custom { display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.cb-suit-custom { position: relative; }
-.cb-suit-custom img { object-fit: cover; border-radius: 50%; }
-/* The white ring the card draws over the image's edge (its width set by
-   card_builder.js from LAYOUT['circle_ring']), so the crop looks the same. */
-.cb-suit-custom:not(.cb-suit-empty)::after {
-    content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-    box-shadow: inset 0 0 0 var(--cb-ring, 2px) #fff;
-}
-.cb-suit-custom.cb-suit-empty {
-    border: 3px dashed var(--bs-border-color, #ced4da); color: #6c757d; font-size: 1.2rem; background: #f8f9fa;
-}
-.cb-suit-custom.cb-suit-empty.active { border-style: solid; border-color: var(--bs-primary, #0d6efd); }
-.cb-suit-dot {
-    position: absolute; right: -2px; bottom: -2px; width: 20px; height: 20px; padding: 0;
-    border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .3);
-}
-.cb-suit-dot:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 2px; }
-.cb-color-pop {
-    position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 20;
-    width: 240px; padding: .75rem; background: #fff; border-radius: .5rem;
-    border: 1px solid var(--bs-border-color, #dee2e6); box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
-}
-
-/* Deck: the Type example boxes, grey until chosen */
-.cb-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.cb-type {
-    aspect-ratio: 46.9 / 17.6; border: 0; border-radius: .25rem; padding: 0;
-    background: #f1e2bd center / contain no-repeat; display: flex; align-items: center; justify-content: center;
-    font-family: 'cb-luminari', 'Luminari', serif; font-size: 1.3rem; color: #1b1b1b;
-    filter: grayscale(1); opacity: .55; transition: filter .2s ease, opacity .2s ease, transform .15s ease;
-}
-.cb-type-persistent { background-color: #d4d4d0; aspect-ratio: 46.4 / 20; }
-.cb-type[style*="background-image"] { background-color: transparent; }
-.cb-type:hover { opacity: .8; }
-.cb-type.active { filter: none; opacity: 1; transform: scale(1.03); }
-.cb-type:focus-visible { outline: 2px solid var(--bs-primary, #0d6efd); outline-offset: 3px; }
-
-/* Deck: the reward picker (chips like the cost's; VP with up/down arrows) */
-.cb-reward-chip { background: #f1e2bd; color: #1b1b1b; position: relative; }
-.cb-reward-chip img { border-radius: .2rem; }
-.cb-vp-n {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    font-weight: 700; font-size: .7rem; pointer-events: none;
-}
-.cb-vp-group { display: inline-flex; align-items: center; gap: 2px; }
-.cb-vp-steps { display: flex; flex-direction: column; }
-.cb-vp-step {
-    border: 0; background: none; padding: 0 2px; line-height: 1; color: #6c757d; font-size: .9rem;
-}
-.cb-vp-step:hover { color: var(--bs-primary, #0d6efd); }
-
-/* Review: the card's current image > the new one, side by side above the
-   panel (the card's own figure is the live preview). */
+/* Review: the card's current image > the new one, side by side (the card's
+   own figure is the live preview, without its controls). */
 .cb-compare { display: block; }
 .cb-new { margin: 0; }
 .cb-old, .cb-compare-arrow, .cb-new-caption { display: none; }
-.cb-reviewing .cb-layout { grid-template-columns: minmax(0, 1fr); }
-.cb-reviewing .cb-stage { position: static; }
 .cb-reviewing .cb-compare {
-    display: grid; grid-template-columns: minmax(0, 300px) auto minmax(0, 300px);
+    display: grid; grid-template-columns: minmax(0, 300px) 2rem minmax(0, 300px);
     justify-content: center; align-items: center; gap: 1rem;
 }
+/* Back and Save line up with the left of Current and the right of New: the
+   pair's full width (two 300px cards, the 2rem arrow and two 1rem gaps). */
+.cb-reviewing .cb-actions { max-width: calc(600px + 4rem); }
 .cb-reviewing .cb-old, .cb-reviewing .cb-new-caption { display: block; }
-.cb-reviewing .cb-compare-arrow { display: block; font-size: 2rem; color: var(--bs-secondary-color, #6c757d); }
+.cb-reviewing .cb-compare-arrow { display: block; font-size: 2rem; text-align: center; color: var(--bs-secondary-color, #6c757d); }
 .cb-reviewing .cb-card-wrap { max-width: 300px; }
 .cb-reviewing .cb-stage-hint { display: none; }
-.cb-reviewing .cb-panel { max-width: 640px; width: 100%; margin: 0 auto; }
+.cb-reviewing #cb-ui { display: none; }
 .cb-old img, .cb-old-empty {
     display: block; width: 100%; aspect-ratio: 180 / 249.12; object-fit: cover;
     border-radius: 3.5% / 2.53%; box-shadow: 0 4px 18px rgba(0, 0, 0, .18); background: #f8f9fa;
 }
 .cb-old-empty { display: flex; align-items: center; justify-content: center; color: #adb5bd; font-size: .9rem; }
 @media (max-width: 575.98px) {
-    .cb-reviewing .cb-compare { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: .5rem; }
+    .cb-reviewing .cb-compare { grid-template-columns: minmax(0, 1fr) 1.4rem minmax(0, 1fr); gap: .5rem; }
     .cb-reviewing .cb-compare-arrow { font-size: 1.4rem; }
 }

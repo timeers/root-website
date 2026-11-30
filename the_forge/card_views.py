@@ -39,7 +39,8 @@ def card_builder(request, pk):
             'card': card, 'group': group, 'faction': faction, 'deck_url': deck_url,
             'choose_url': reverse('forge-card-builder-start', args=[card.pk])})
 
-    config = builder_config(card, back_url=deck_url, theme_color=faction.color, urls={
+    config = builder_config(card, back_url=deck_url, theme_color=faction.color,
+                            show_intros=not request.user.profile.card_builder_onboard, urls={
         'save_url': reverse('forge-card-builder', args=[card.pk]),
         'upload_url': reverse('forge-card-builder-image', args=[card.pk]),
         'remove_url': reverse('forge-card-builder-image-remove', args=[card.pk]),

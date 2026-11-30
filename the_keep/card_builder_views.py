@@ -63,7 +63,8 @@ def card_builder(request, card_id):
             'card': card, 'group': group, 'deck_url': _deck_url(group),
             'choose_url': reverse('card-builder-start', args=[card.pk])})
 
-    config = builder_config(card, back_url=_deck_url(group), theme_color=group.post.color, urls={
+    config = builder_config(card, back_url=_deck_url(group), theme_color=group.post.color,
+                            show_intros=not request.user.profile.card_builder_onboard, urls={
         'save_url': reverse('card-builder', args=[card.pk]),
         'upload_url': reverse('card-builder-image', args=[card.pk]),
         'remove_url': reverse('card-builder-image-remove', args=[card.pk]),

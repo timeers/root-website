@@ -122,7 +122,9 @@ def _set_slot(design, slot, key):
         if key:
             design['deck']['suit'] = card_deck.CUSTOM
     elif slot == 'reward' and _is_deck(design):
-        design['deck']['rewards'].append({'kind': 'image', 'image': key})
+        # A new reward goes first: on the card it's drawn on the left, by the
+        # builder's add button.
+        design['deck']['rewards'].insert(0, {'kind': 'image', 'image': key})
     else:
         for el in design['elements']:
             if el['type'] == 'image' and el['id'] == slot:
@@ -153,6 +155,10 @@ def save_design(request, card):
         return JsonResponse({'saved': False, 'errors': [locked]}, status=400)
     if not _commit(card, design, images):
         return JsonResponse({'saved': True, 'rendered': False, 'message': BUSY_MESSAGE}, status=503)
+    profile = request.user.profile
+    if not profile.card_builder_onboard:
+        # Their first saved card: the step cards stop opening by themselves.
+        type(profile).objects.filter(pk=profile.pk).update(card_builder_onboard=True)
     return JsonResponse({'saved': True, 'rendered': True, 'name': card.name or '',
                          'front_url': _front_url(card), 'message': "Saved."})
 

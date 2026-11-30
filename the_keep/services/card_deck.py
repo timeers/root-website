@@ -57,10 +57,13 @@ SIDE_COST_STAGGER = [
     [(0.64, 0.28), (0.64, 0.72), (0.36, 0.50)],
     [(0.36, 0.50), (0.50, 0.28), (0.50, 0.72), (0.64, 0.50)],
 ]
-# Icons on the top-right board: inset from its ends (fraction of its width) and
-# their size (fraction of its height).
+# The top-right board (plank/top/<count>.svg): its height in points, the same for
+# every count (its width follows its art's own shape, so it's scaled, never
+# stretched), and its icons' size in points (the card is 180 x 249.12 pt).
+TOP_COST_BOARD_H = 13.74
+TOP_COST_ICON = 14.72
+# The icons' inset from the board's ends (fraction of its width).
 TOP_COST_PAD = 0.02
-TOP_COST_ICON = 1.0
 # Moves the top board's icons down from its centre, as a fraction of the board's
 # height: 0 keeps them centred, negative moves them up.
 TOP_COST_DY = -0.02
@@ -87,7 +90,7 @@ LAYOUT = {
     'bar_title': {'right': 0.95, 'left': 0.27, 'baseline': 0.083, 'size': 16, 'min': 14, 'spacing': 0.0,
                   'full_until': 'Ambush!', 'min_from': 'Dominance'},
     # Anchored by its top-right corner.
-    'top_cost': {'right': 0.95, 'top': 0.035, 'fallback_h': 0.058, 'fallback_slot': 0.08},
+    'top_cost': {'right': 0.9433, 'top': 0.04, 'fallback_h': 0.058, 'fallback_slot': 0.08},
     # Anchored by its bottom-left corner.
     'side_cost': {'left': 0.045, 'bottom': 0.95, 'fallback': (0.155, 0.163)},
     # Text boxes, anchored by their bottom and their right edge or centre;
@@ -554,10 +557,12 @@ def _costs(items, deck, W, H):
     n = len(cost)
     t = LAYOUT['top_cost']
     name = f'plank/top/{n}'
+    # Its art's shape, at the fixed height (the fallback's shape while it's missing).
     w, h = _size(name, n * t['fallback_slot'] * W, t['fallback_h'] * H)
+    w, h = w * TOP_COST_BOARD_H / h, TOP_COST_BOARD_H
     x, y = t['right'] * W - w, t['top'] * H
     _art(items, 'top-plank', name, x, y, w, h, COLORS['plank'], COLORS['plank_edge'], r=1.5)
-    icon = h * TOP_COST_ICON
+    icon = TOP_COST_ICON
     inner_x, inner_w = x + TOP_COST_PAD * w, w * (1 - 2 * TOP_COST_PAD)
     for i, c in enumerate(cost):
         cx = inner_x + inner_w * (i + 0.5) / n
