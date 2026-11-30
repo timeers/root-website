@@ -1121,15 +1121,15 @@ def _sheet_of(obj):
 def _inline_image_path(keyword, sheet=None):
     """Resolve an inline-image keyword to a filesystem path.
 
-    `custom_image_N` keywords resolve against `sheet.custom_inline_images`
+    `custom_image_N` keywords resolve against the sheet's faction's own icons
     (slot N) when a sheet is supplied. Everything else falls through to
     FORGE_INLINE_IMAGES + the staticfiles finder.
     """
-    from .inline_images import FORGE_INLINE_IMAGES, CUSTOM_IMAGE_PREFIX
+    from .inline_images import FORGE_INLINE_IMAGES, CUSTOM_IMAGE_PREFIX, faction_custom_images
     if sheet is not None and keyword and keyword.startswith(CUSTOM_IMAGE_PREFIX):
         slot_str = keyword[len(CUSTOM_IMAGE_PREFIX):]
         if slot_str.isdigit():
-            ci = sheet.custom_inline_images.filter(slot=int(slot_str)).first()
+            ci = faction_custom_images(sheet.faction).filter(slot=int(slot_str)).first()
             if ci and ci.image:
                 try:
                     return ci.image.path
@@ -8799,10 +8799,11 @@ class ForgedCardsLayoutEngine:
         # No corner radius — cards butt against each other and get cut along
         # straight gridlines.
         if card.design and card.design_fingerprint:
-            from the_keep.services.card_builder import cleaned_design, draw_design
+            from the_keep.services.card_builder import card_icons, cleaned_design, draw_design
             rows = list(card.design_images.all())
             images = {image.key: image for image in rows}
-            draw_design(c, cleaned_design(card, rows), images, x, y, dpi=_canvas_target_dpi(c) or PRINT_DPI)
+            with card_icons(card):   # its faction's custom icons, in its text
+                draw_design(c, cleaned_design(card, rows), images, x, y, dpi=_canvas_target_dpi(c) or PRINT_DPI)
             return
         scaled = _scaled_for_canvas(c, path, CARD_SLOT_W, CARD_SLOT_H)
         c.drawImage(

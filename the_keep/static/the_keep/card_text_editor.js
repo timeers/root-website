@@ -8,10 +8,11 @@
    keyboard on phones. Styles and icons go through window.forgeRichText, so the
    field saves the same HTML (forgeRichText.serialize) as the Forge's editors.
 
-   CardTextEditor.create({host, icons, order})
+   CardTextEditor.create({host, icons, order, labels})
      host    the element the toolbar and picker are placed in (position: relative)
      icons   {key: url} the inline icons
-     order   the icons' keys, in picker order
+     order   the icons' keys, in picker order (a Forge faction's own icons first)
+     labels  {key: name} the icons' tooltips (a custom icon's name; else its key)
    -> {attach(field, {rich, single, maxLength, toolbarAt, onInput}), hide(), place()}
        attach   wires a field once; onInput(value) gets its HTML (rich) or text;
                 toolbarAt() (optional) gives the element whose place the toolbar
@@ -30,7 +31,7 @@
   const isMobileLike = () =>
     (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth < 768;
 
-  function create({ host, icons, order }) {
+  function create({ host, icons, order, labels = {} }) {
     const rt = () => window.forgeRichText;
     let active = null;        // the field being edited (rich only)
     let toolbarAt = null;     // its toolbarAt option
@@ -64,10 +65,11 @@
       btn.type = 'button';
       btn.className = 'forge-icon-picker__btn';
       btn.dataset.iconKey = key;
-      btn.title = key;
+      btn.title = labels[key] || key;
+      btn.setAttribute('aria-label', labels[key] || key);
       const img = document.createElement('img');
       img.src = icons[key];
-      img.alt = key;
+      img.alt = '';
       btn.appendChild(img);
       panel.appendChild(btn);
     }

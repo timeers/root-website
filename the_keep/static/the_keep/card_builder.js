@@ -770,10 +770,16 @@
   }
 
   // ── Text fields typed on the card ─────────────────────────────────────────
-  const inlineIcons = {};
-  for (const [key, icon] of Object.entries((config.deck && config.deck.inline_icons) || {})) inlineIcons[key] = icon.url;
+  // The inline icons: the Forge picker's, and (a Forge faction's card) the
+  // faction's own custom icons, first, by their names.
+  const inlineIcons = {}, iconLabels = {};
+  for (const [key, icon] of Object.entries((config.deck && config.deck.inline_icons) || {})) {
+    inlineIcons[key] = icon.url;
+    iconLabels[key] = icon.label || key;
+  }
   const textEditor = window.CardTextEditor
-    ? CardTextEditor.create({ host: stage, icons: inlineIcons, order: (config.deck && config.deck.inline_keywords) || [] })
+    ? CardTextEditor.create({ host: stage, icons: inlineIcons, order: (config.deck && config.deck.inline_keywords) || [],
+                              labels: iconLabels })
     : null;
   function wireField(field, keyName, opts, apply) {
     if (!field || !textEditor) return;

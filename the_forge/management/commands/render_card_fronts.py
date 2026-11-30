@@ -12,7 +12,7 @@ from django.core.management.base import BaseCommand
 
 from the_forge.models import ForgedCard
 from the_keep.models import Card
-from the_keep.services.card_builder import design_fingerprint, refresh_card_image
+from the_keep.services.card_builder import card_icons, design_fingerprint, refresh_card_image
 
 
 class Command(BaseCommand):
@@ -29,7 +29,9 @@ class Command(BaseCommand):
             stale = 0
             for card in cards:
                 images = {image.key: image for image in card.design_images.all()}
-                if design_fingerprint(card.design, images) == card.design_fingerprint:
+                with card_icons(card):   # its faction's custom icons count in its fingerprint
+                    current = design_fingerprint(card.design, images) == card.design_fingerprint
+                if current:
                     continue
                 stale += 1
                 if not dry_run:

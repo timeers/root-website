@@ -148,7 +148,12 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 - `body`: `effect` (the `text`) or `reward` (the `rewards` and `instruction`). Both are kept; only the chosen one is drawn.
 - `rewards`: up to 2, each an item, VP from −9 to +9 (never 0), draw a card, or an uploaded image.
 - `instruction`: defaults to "Then discard.".
-- `text`: the Forge rich-text editor's HTML, cleaned down to `<strong>`, `<em>`, `<br>` and inline icons `<img data-forge-image="KEY">` (KEY one of the Forge picker's keywords).
+- `text`: the Forge rich-text editor's HTML, cleaned down to `<strong>`, `<em>`, `<br>` and inline icons `<img data-forge-image="KEY">` (KEY one of the Forge picker's keywords, or one of the card's faction's own icons).
+  - **A faction's own icons:** a Forge faction's custom inline icons (`CustomInlineImage`, `custom_image_N`, managed in its faction board's editor) belong to the faction (`faction.custom_inline_images`; read them with `the_forge.inline_images.faction_custom_images`).
+    - Its cards may use them: the picker lists them first, by name; saving keeps them; the front, the printed sheet and the card's synced Keep copy draw them.
+    - The Keep copy finds them through the Forge faction that published its post. A Keep-only post has none.
+    - All of this goes through `card_builder.card_icons(card)` (`card_text.card_icons`), a scope within which the card's text engine knows its faction's icons. Saves, uploads, renders, the card sheet PDF and `render_card_fronts` run inside it.
+    - **Moving them from the sheet:** they used to belong to the `FactionSheet`. Run `python manage.py move_custom_inline_images` once on each environment, straight after `migrate` (`--dry-run` to count). Until then, `faction_custom_images` still finds the sheet-only ones. The old `sheet` link is dropped in a later change.
 
 **The cost decides the layout:**
 - **No cost:** the title goes in the top bar (`LAYOUT['bar_title']`, shrinking to fit). The box sits at `instant_box` (an Ambush! card's place) or `persistent_box` (a Dominance card's place).

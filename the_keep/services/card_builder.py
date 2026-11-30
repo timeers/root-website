@@ -446,11 +446,13 @@ def refresh_card_image(card, images):
     from django.core.files.base import ContentFile
     from the_forge.pdf_engine import CARD_PREVIEW_DPI, pdf_bytes_to_webp_bytes
 
-    fingerprint = design_fingerprint(card.design, images)
-    if card.front_image and fingerprint == card.design_fingerprint:
-        card.save()
-        return False
-    pdf = render_design_pdf(card.design, images)
+    # The card's text may use its faction's custom icons (card_icons).
+    with card_icons(card):
+        fingerprint = design_fingerprint(card.design, images)
+        if card.front_image and fingerprint == card.design_fingerprint:
+            card.save()
+            return False
+        pdf = render_design_pdf(card.design, images)
     webp = pdf_bytes_to_webp_bytes(pdf, dpi=CARD_PREVIEW_DPI, quality=90)
     card.front_image.save('front.webp', ContentFile(webp), save=False)
     card.design_fingerprint = fingerprint
@@ -511,10 +513,51 @@ def cleaned_design(card, images=None):
     read a stored design without saving it."""
     images = images if images is not None else list(card.design_images.all())
     if card.design:
-        design, _ = clean_design(migrate_design(card.design), {i.key for i in images})
+        with card_icons(card):
+            design, _ = clean_design(migrate_design(card.design), {i.key for i in images})
         if design:
             return design
     return default_design(title=card.name or '')
+
+
+# ---------- A Forge faction's own inline icons ----------
+
+def icons_for_card(card):
+    """The custom inline icons a card may use: its Forge faction's own
+    (CustomInlineImage, custom_image_N; the same icons as its faction board's
+    text). A Forge card's faction is its own; a Keep card's is the Forge faction
+    that published its post, so a synced copy draws the same icons. {key: (path,
+    aspect, url, label)}, or {} (a Keep-only post has none)."""
+    from django.core.exceptions import ObjectDoesNotExist
+    from PIL import Image
+    from the_forge.inline_images import faction_custom_images
+    from the_forge.models import ForgedCard, ForgedFaction
+    try:
+        if isinstance(card, ForgedCard):
+            faction = card.group.piece.faction
+        else:
+            post_id = card.group.post_id if card.group_id else None
+            faction = ForgedFaction.objects.filter(published_post_id=post_id).first() if post_id else None
+    except ObjectDoesNotExist:
+        faction = None
+    icons = {}
+    for ci in faction_custom_images(faction):
+        if not ci.image:
+            continue
+        try:
+            path = ci.image.path
+            with Image.open(path) as im:
+                aspect = im.size[0] / im.size[1]
+        except (OSError, ValueError, NotImplementedError, ZeroDivisionError):
+            continue
+        icons[ci.keyword] = (path, aspect, ci.image.url, ci.name or ci.keyword)
+    return icons
+
+
+def card_icons(card):
+    """Within this block a card's text may use its faction's custom icons
+    (card_text.card_icons): cleaning, fingerprinting, laying out and drawing it."""
+    return card_text.card_icons(icons_for_card(card))
 
 
 def deck_config():
@@ -541,11 +584,20 @@ def deck_config():
         # The Forge rich-text editor's buttons the description offers, and its
         # inline icons (picker order; card_text has their shapes).
         'rich_buttons': ['bold', 'italic', 'bolditalic', 'image'],
-        'inline_keywords': [k for k in picker_keywords() if k in card_text.icon_keys()],
+        # The card's own (its faction's custom icons, card_icons) come first.
+        'inline_keywords': card_text.card_icon_keys()
+                           + [k for k in picker_keywords() if k in card_text.icon_keys()],
         'inline_icons': card_text.icons_config(),
         # The editor's keyword -> URL map (it drops icons it can't find here).
-        'inline_icon_urls': picker_image_map(),
+        'inline_icon_urls': {**picker_image_map(),
+                             **{k: v['url'] for k, v in card_text.icons_config().items()
+                                if k in card_text.card_icon_keys()}},
     }
+
+
+def _deck_config_for(card):
+    with card_icons(card):
+        return deck_config()
 
 
 def builder_config(card, *, urls, back_url, theme_color=None, notice=None, show_intros=False):
@@ -560,7 +612,7 @@ def builder_config(card, *, urls, back_url, theme_color=None, notice=None, show_
         'front_url': card.front_image.url if card.front_image else None,
         # The formats' steps (the card's own format is fixed).
         'formats': FORMATS,
-        'deck': deck_config(),
+        'deck': _deck_config_for(card),
         'fonts': list(FONTS),
         'swatches': {'title': swatches(TITLE_SWATCHES, theme_color)},
         'title_fonts': [{'font': f, 'label': label} for f, label in TITLE_FONTS],

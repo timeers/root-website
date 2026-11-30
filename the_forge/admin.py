@@ -96,7 +96,9 @@ class ContentBoxInline(admin.TabularInline):
 
 
 class CustomInlineImageInline(admin.TabularInline):
+    """A faction's own inline icons (custom_image_N)."""
     model = CustomInlineImage
+    fk_name = 'faction'
     extra = 0
     fields = ('slot', 'name', 'image')
     ordering = ('slot',)
@@ -153,22 +155,22 @@ class ForgedFactionAdmin(admin.ModelAdmin):
     readonly_fields = ('component', 'published_faction')
     raw_id_fields = ('published_post',)
     search_fields = ('faction_name',)
-    inlines = [PieceInline]
+    inlines = [PieceInline, CustomInlineImageInline]
 
 
 @admin.register(FactionSheet)
 class FactionSheetAdmin(admin.ModelAdmin):
     list_display = ('faction', 'layout_mode', 'include_crafted_items')
     list_filter = ('layout_mode',)
-    inlines = [FactionAbilityInline, ContentBoxInline, PhaseStepInline, CardPileInline, CustomInlineImageInline]
+    inlines = [FactionAbilityInline, ContentBoxInline, PhaseStepInline, CardPileInline]
 
 
 @admin.register(CustomInlineImage)
 class CustomInlineImageAdmin(admin.ModelAdmin):
-    list_display = ('sheet', 'slot', 'name', 'image')
-    list_filter = ('sheet',)
-    search_fields = ('name', 'sheet__faction__faction_name')
-    ordering = ('sheet', 'slot')
+    list_display = ('faction', 'slot', 'name', 'image', 'sheet')
+    raw_id_fields = ('faction', 'sheet')
+    search_fields = ('name', 'faction__faction_name', 'sheet__faction__faction_name')
+    ordering = ('faction', 'slot')
 
 
 @admin.register(PhaseStep)

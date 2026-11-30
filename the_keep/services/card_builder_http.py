@@ -15,14 +15,15 @@ the page's edits with an older stored design.
 Slots: 'background', a Custom card's image elements (by id), 'suit' (a Deck
 card's custom suit image) and 'reward' (adds an image reward to a Deck card)."""
 import json
+from functools import wraps
 
 from django.db import transaction
 from django.http import JsonResponse
 
 from . import card_deck
-from .card_builder import (MAX_BODY_BYTES, MAX_DESIGN_IMAGES, card_name, card_tags, clean_design, default_design,
-                           image_payload, migrate_design, new_image_key, prepare_upload, referenced_keys,
-                           refresh_card_image)
+from .card_builder import (MAX_BODY_BYTES, MAX_DESIGN_IMAGES, card_icons, card_name, card_tags, clean_design,
+                           default_design, image_payload, migrate_design, new_image_key, prepare_upload,
+                           referenced_keys, refresh_card_image)
 
 FORMAT_LOCKED = "This card's format can't change: start a new card for another format."
 BUSY_MESSAGE = "The card renderer is busy. Your design is saved: press Save again in a moment."
@@ -135,6 +136,17 @@ def _front_url(card):
     return f'{card.front_image.url}?v={card.design_fingerprint[:8]}' if card.front_image else None
 
 
+def _with_card_icons(handler):
+    """Run a request on a card with its faction's custom icons allowed in its
+    text (card_builder.card_icons), so cleaning keeps them and the render draws them."""
+    @wraps(handler)
+    def wrapper(request, card, *args, **kwargs):
+        with card_icons(card):
+            return handler(request, card, *args, **kwargs)
+    return wrapper
+
+
+@_with_card_icons
 def save_design(request, card):
     """POST {design}: commit the page's design."""
     if len(request.body) > MAX_BODY_BYTES:
@@ -163,6 +175,7 @@ def save_design(request, card):
                          'front_url': _front_url(card), 'message': "Saved."})
 
 
+@_with_card_icons
 def upload_image(request, card):
     """POST multipart `image`, `slot` and the page's `design`: commit the design
     with the image in that slot (the one it replaces goes)."""
@@ -200,6 +213,7 @@ def upload_image(request, card):
                          'front_url': _front_url(card)})
 
 
+@_with_card_icons
 def remove_image(request, card):
     """POST `slot` and the page's `design`: commit the design with that slot empty
     (its image goes)."""

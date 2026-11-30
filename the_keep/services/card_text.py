@@ -23,9 +23,11 @@ same place in both. Change one, change the other.
 - Fit: from size_max down in SIZE_STEP steps to size_min, the first size whose
   block fits the box (height and width). Below that, size_min overflows.
 """
+import contextvars
 import hashlib
 import os
 import re
+from contextlib import contextmanager
 from functools import lru_cache
 from html.parser import HTMLParser
 from xml.sax.saxutils import escape
@@ -46,33 +48,75 @@ SIZE_STEP = 0.25
 WIDTH_TOLERANCE = 0.01
 
 
+# A card's own extra icons, while its text is cleaned, laid out or drawn: a Forge
+# faction's custom inline icons (custom_image_N, from its faction sheet), which
+# only its cards may use. {key: (file path, width / height, url, label)}; set with
+# card_icons() (card_builder.icons_for_card).
+_CARD_ICONS = contextvars.ContextVar('card_text_card_icons', default=None)
+
+
+@contextmanager
+def card_icons(icons):
+    """Within this block, `icons` ({key: (path, aspect, url, label)}) are allowed
+    in card text alongside the Forge picker's own."""
+    token = _CARD_ICONS.set(dict(icons) if icons else None)
+    try:
+        yield
+    finally:
+        _CARD_ICONS.reset(token)
+
+
 @lru_cache(maxsize=1)
-def icon_keys():
-    """The inline icons allowed in card text: the Forge picker's keywords."""
+def _picker_keys():
     from the_forge.inline_images import picker_keywords
     return frozenset(picker_keywords())
 
 
+def icon_keys():
+    """The inline icons allowed in card text: the Forge picker's keywords, and the
+    card's own (card_icons)."""
+    extra = _CARD_ICONS.get()
+    return _picker_keys() | frozenset(extra) if extra else _picker_keys()
+
+
 @lru_cache(maxsize=None)
-def icon_file(key):
-    """(file path, width / height) for an icon keyword, or None."""
+def _picker_icon_file(key):
     from PIL import Image
     from the_forge.pdf_engine import _inline_image_path
-    path = _inline_image_path(key) if key in icon_keys() else None
+    path = _inline_image_path(key) if key in _picker_keys() else None
     if not path or not os.path.exists(path):
         return None
     with Image.open(path) as im:
         return path, im.size[0] / im.size[1]
 
 
+def icon_file(key):
+    """(file path, width / height) for an icon keyword, or None."""
+    extra = _CARD_ICONS.get()
+    if extra and key in extra:
+        return extra[key][0], extra[key][1]
+    return _picker_icon_file(key)
+
+
+def card_icon_keys():
+    """The card's own icon keys (card_icons), in order."""
+    return list(_CARD_ICONS.get() or {})
+
+
 def icons_config():
-    """{key: {url, aspect}} for the preview: the same aspect ratios as here."""
+    """{key: {url, aspect, label}} for the preview: the same aspect ratios as here,
+    the card's own icons included."""
     from the_forge.inline_images import FORGE_INLINE_IMAGES
+    extra = _CARD_ICONS.get() or {}
     out = {}
     for key in sorted(icon_keys()):
         found = icon_file(key)
-        if found:
-            out[key] = {'url': FORGE_INLINE_IMAGES[key], 'aspect': found[1]}
+        if not found:
+            continue
+        if key in extra:
+            out[key] = {'url': extra[key][2], 'aspect': found[1], 'label': extra[key][3]}
+        else:
+            out[key] = {'url': FORGE_INLINE_IMAGES[key], 'aspect': found[1], 'label': key}
     return out
 
 

@@ -468,10 +468,20 @@ class CharacterImage(models.Model):
 
 
 class CustomInlineImage(models.Model):
+    """A faction's own inline icon (keyword custom_image_<slot>), usable in any of
+    its text: its faction board, its cards (the Card Builder). Read them through
+    inline_images.faction_custom_images(faction)."""
     SLOT_MIN = 0
     SLOT_MAX = 9
 
-    sheet = models.ForeignKey(FactionSheet, related_name='custom_inline_images', on_delete=models.CASCADE)
+    faction = models.ForeignKey(ForgedFaction, related_name='custom_inline_images', on_delete=models.CASCADE,
+                                null=True, blank=True)
+    # DEPRECATED -- the icons belonged to the FactionSheet before they moved to the
+    # faction (the move_custom_inline_images command copies it over). Kept until
+    # that has run everywhere, then dropped. SET_NULL: deleting a sheet keeps the
+    # faction's icons.
+    sheet = models.ForeignKey(FactionSheet, related_name='legacy_custom_inline_images', on_delete=models.SET_NULL,
+                              null=True, blank=True)
     slot = models.PositiveSmallIntegerField(
         validators=[MinValueValidator(SLOT_MIN), MaxValueValidator(SLOT_MAX)],
     )
@@ -482,6 +492,8 @@ class CustomInlineImage(models.Model):
     class Meta:
         ordering = ['slot']
         constraints = [
+            models.UniqueConstraint(fields=['faction', 'slot'], name='unique_custom_inline_image_faction_slot'),
+            # DEPRECATED, with `sheet`.
             models.UniqueConstraint(fields=['sheet', 'slot'], name='unique_custom_inline_image_slot'),
         ]
 
@@ -601,7 +613,8 @@ class PhaseStep(models.Model):
             return [(c.value, c.label) for c in StepAction.CostChoices if c.value.startswith('item_')]
         if self.action_type == self.ActionType.CARD:
             choices = [(c.value, c.label) for c in StepAction.CostChoices if c.value.startswith('card_')]
-            for ci in self.sheet.custom_inline_images.filter(card_icon=True).order_by('slot'):
+            from .inline_images import faction_custom_images
+            for ci in faction_custom_images(self.sheet.faction).filter(card_icon=True):
                 if ci.image:
                     choices.append((ci.cost_keyword, ci.name))
             return choices
@@ -617,7 +630,8 @@ class PhaseStep(models.Model):
             if label is None and current_value.startswith('card_custom_image_'):
                 slot_str = current_value[len('card_custom_image_'):]
                 if slot_str.isdigit():
-                    ci = self.sheet.custom_inline_images.filter(slot=int(slot_str)).first()
+                    from .inline_images import faction_custom_images
+                    ci = faction_custom_images(self.sheet.faction).filter(slot=int(slot_str)).first()
                     if ci:
                         label = ci.name
             choices.append((current_value, label or current_value))
