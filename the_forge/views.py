@@ -20,7 +20,8 @@ from django.contrib.auth.decorators import login_required
 from django.urls import reverse
 from django.utils import timezone
 from the_gatehouse.views import admin_onboard_required, admin_required, forge_onboard_required, player_required
-from .inline_images import picker_image_map, picker_keywords, sheet_inline_images, sheet_picker_keywords
+from .inline_images import (faction_custom_images, faction_inline_images, picker_image_map, picker_keywords,
+                            sheet_inline_images, sheet_picker_keywords)
 from .layout_autogrow import ensure_step_parent_fits
 
 from the_gatehouse.models import MessageChoices, UserNotification
@@ -174,11 +175,11 @@ def _inline_images_map(sheet=None):
 
 
 def _inline_image_labels(sheet=None):
-    """Per-sheet `custom_image_N` -> user-supplied display name. Built-in
+    """The faction's `custom_image_N` -> user-supplied display name. Built-in
     keywords are not in this map; pickers fall back to the keyword itself."""
     if sheet is None:
         return {}
-    return {ci.keyword: ci.name for ci in sheet.custom_inline_images.all()}
+    return {ci.keyword: ci.name for ci in faction_custom_images(sheet.faction)}
 
 
 def _sheet_from(obj):
@@ -670,7 +671,7 @@ def factionsheet_edit(request, pk):
         'header_form': FactionHeaderForm(sheet=sheet),
         'character_images': sheet.character_images.order_by('order'),
         'character_image_form': CharacterImageForm(),
-        'custom_inline_images': sheet.custom_inline_images.order_by('slot'),
+        'custom_inline_images': faction_custom_images(sheet.faction),
         'custom_inline_image_form': CustomInlineImageForm(),
         'max_custom_inline_images': MAX_CUSTOM_INLINE_IMAGES,
     })
@@ -2294,8 +2295,8 @@ def character_image_delete(request, pk):
 
 # ---------- CustomInlineImage ----------
 
-def _next_free_custom_inline_slot(sheet):
-    used = set(sheet.custom_inline_images.values_list('slot', flat=True))
+def _next_free_custom_inline_slot(faction):
+    used = set(faction_custom_images(faction).values_list('slot', flat=True))
     for n in range(MAX_CUSTOM_INLINE_IMAGES):
         if n not in used:
             return n
@@ -2308,18 +2309,19 @@ def custom_inline_image_add(request, sheet_pk):
     sheet = get_object_or_404(FactionSheet, pk=sheet_pk)
     if (resp := _forbid_if_not_editor(request, sheet.faction)):
         return resp
-    if sheet.custom_inline_images.count() >= MAX_CUSTOM_INLINE_IMAGES:
+    # The icons are the faction's (the board's editor is where they're managed).
+    if faction_custom_images(sheet.faction).count() >= MAX_CUSTOM_INLINE_IMAGES:
         return HttpResponseBadRequest(
             f"Maximum of {MAX_CUSTOM_INLINE_IMAGES} custom inline images reached."
         )
-    slot = _next_free_custom_inline_slot(sheet)
+    slot = _next_free_custom_inline_slot(sheet.faction)
     if slot is None:
         return HttpResponseBadRequest("No free slots available.")
     form = CustomInlineImageForm(request.POST, request.FILES)
     if not form.is_valid():
         return HttpResponseBadRequest(str(form.errors))
     ci = form.save(commit=False)
-    ci.sheet = sheet
+    ci.faction = sheet.faction
     ci.slot = slot
     ci.save()
     return render(request, 'the_forge/partials/custom_inline_image_row.html', {
@@ -2332,22 +2334,28 @@ def custom_inline_image_add(request, sheet_pk):
 @require_http_methods(["POST"])
 def custom_inline_image_edit(request, pk):
     ci = get_object_or_404(CustomInlineImage, pk=pk)
-    if (resp := _forbid_if_not_editor(request, ci.sheet.faction)):
+    # A new icon has only its faction; one not yet moved only its sheet.
+    faction = ci.faction or (ci.sheet.faction if ci.sheet_id else None)
+    if faction is None:
+        return HttpResponseBadRequest("This image has no faction.")
+    if (resp := _forbid_if_not_editor(request, faction)):
         return resp
     form = CustomInlineImageForm(request.POST, request.FILES, instance=ci)
     if not form.is_valid():
         return HttpResponseBadRequest(str(form.errors))
-    form.save()
+    ci = form.save(commit=False)
+    ci.faction = faction   # a not-yet-moved icon moves as it's edited
+    ci.save()
     return render(request, 'the_forge/partials/custom_inline_image_row.html', {
         'ci': ci,
-        'inline_images_map': _inline_images_map(ci.sheet),
+        'inline_images_map': faction_inline_images(faction),
     })
 
 
 @player_required
 @require_http_methods(["GET"])
 def sheet_inline_images_json(request, sheet_pk):
-    """Return the sheet's full inline-image map (built-ins + per-sheet uploads).
+    """Return the sheet's full inline-image map (built-ins + the faction's uploads).
 
     The editor JS calls this after a CustomInlineImage add/edit/delete so the
     open picker panels and the cached <script id="forge-inline-images"> map
@@ -2358,7 +2366,7 @@ def sheet_inline_images_json(request, sheet_pk):
     sheet = get_object_or_404(FactionSheet, pk=sheet_pk)
     if (resp := _forbid_if_not_editor(request, sheet.faction)):
         return resp
-    labels = {ci.keyword: ci.name for ci in sheet.custom_inline_images.all()}
+    labels = _inline_image_labels(sheet)
     return JsonResponse({
         'keywords': _inline_keywords(sheet),
         'images': _inline_images_map(sheet),

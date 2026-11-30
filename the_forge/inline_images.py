@@ -60,7 +60,8 @@ FORGE_INLINE_IMAGES = {
     'fox_craft': static('pdf/inline/fox_craft.png'),
     'mouse_craft': static('pdf/inline/mouse_craft.png'),
     'rabbit_craft': static('pdf/inline/rabbit_craft.png'),
-    # 'wild_craft': static('pdf/inline/wild_craft.png'),
+    'wild_craft': static('pdf/inline/wild_craft.png'),
+    'frog_craft': static('pdf/inline/frog_craft.png'),
 
 
     # Draw cards
@@ -173,7 +174,8 @@ FORGE_PICKER_ORDER = [
     'fox_craft',
     'mouse_craft',
     'rabbit_craft',
-    # 'wild_craft',
+    'wild_craft',
+    # 'frog_craft',
 
 
     # Icons
@@ -242,8 +244,8 @@ FORGE_PICKER_ORDER = [
 ]
 
 
-# Reserved prefix for per-sheet user uploads (CustomInlineImage). Keywords
-# matching custom_image_0..custom_image_9 are resolved against the sheet's
+# Reserved prefix for a faction's own uploads (CustomInlineImage). Keywords
+# matching custom_image_0..custom_image_9 are resolved against the faction's
 # uploaded images at render time, not against FORGE_INLINE_IMAGES.
 CUSTOM_IMAGE_PREFIX = 'custom_image_'
 
@@ -268,26 +270,42 @@ def picker_image_map():
     return dict(FORGE_INLINE_IMAGES)
 
 
-def sheet_inline_images(sheet):
-    """Return FORGE_INLINE_IMAGES merged with the sheet's custom uploads.
+def faction_custom_images(faction):
+    """A faction's own inline icons (CustomInlineImage), by slot.
 
-    When `sheet` is None this is identical to picker_image_map(). When a
-    sheet is given, each `custom_image_N` keyword in use is overlaid with
-    the URL of the corresponding CustomInlineImage upload.
+    Until every environment has run move_custom_inline_images, an icon may still
+    be linked only to the faction's sheet (its old home): those count too.
     """
-    if sheet is None:
+    from django.db.models import Q
+    from .models import CustomInlineImage
+    if faction is None:
+        return CustomInlineImage.objects.none()
+    return CustomInlineImage.objects.filter(
+        Q(faction=faction) | Q(faction__isnull=True, sheet__faction=faction)
+    ).order_by('slot')
+
+
+def faction_inline_images(faction):
+    """FORGE_INLINE_IMAGES with the faction's own icons (custom_image_N) overlaid."""
+    if faction is None:
         return dict(FORGE_INLINE_IMAGES)
-    overrides = {ci.keyword: ci.image.url
-                 for ci in sheet.custom_inline_images.all()
-                 if ci.image}
+    overrides = {ci.keyword: ci.image.url for ci in faction_custom_images(faction) if ci.image}
     return {**FORGE_INLINE_IMAGES, **overrides}
 
 
-def sheet_picker_keywords(sheet):
-    """Return picker keywords with the sheet's custom uploads prepended."""
+def faction_picker_keywords(faction):
+    """The picker's keywords with the faction's own icons first."""
     base = picker_keywords()
-    if sheet is None:
+    if faction is None:
         return base
-    customs = [ci.keyword for ci in sheet.custom_inline_images.order_by('slot')
-               if ci.image]
-    return customs + base
+    return [ci.keyword for ci in faction_custom_images(faction) if ci.image] + base
+
+
+def sheet_inline_images(sheet):
+    """faction_inline_images for a sheet's faction (None: the built-ins only)."""
+    return faction_inline_images(sheet.faction if sheet is not None else None)
+
+
+def sheet_picker_keywords(sheet):
+    """faction_picker_keywords for a sheet's faction (None: the built-ins only)."""
+    return faction_picker_keywords(sheet.faction if sheet is not None else None)

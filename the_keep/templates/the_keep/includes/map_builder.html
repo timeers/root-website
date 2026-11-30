@@ -3,7 +3,7 @@
 The map builder (the_keep/static/the_keep/map_builder.js, styles in
 map_builder.css), shared by the Keep's Map builder and the Forge's map builder
 and map page. Context: config (tts_map.builder_config), board_alt, and optionally
-generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_builder.js
+generate_title. Load map_summary.css, builder_ui.css, map_builder.css, map_summary.js and map_builder.js
 (in that order) on the page too.
 {% endcomment %}
 <div class="mb-builder{% if config.readonly %} mb-readonly{% endif %}">
@@ -18,7 +18,7 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
     <div class="text-center">
         <h3 class="mb-0 d-inline-flex align-items-center gap-2" id="mb-title">
             <span id="mb-heading"></span>
-            <button type="button" class="mb-info" id="mb-info" aria-label="{% trans 'Show step help' %}" title="{% trans 'Show step help' %}">
+            <button type="button" class="mb-info bu-info" id="mb-info" aria-label="{% trans 'Show step help' %}" title="{% trans 'Show step help' %}">
                 <i class="bi bi-info-circle"></i>
             </button>
         </h3>
@@ -76,18 +76,10 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
             <div class="mb-name-locked"><i class="bi bi-lock-fill me-1"></i>{{ config.name_locked_note }}</div>
             {% endif %}
         </div>
-        <div class="mb-art-drop">
-            <button type="button" id="mb-upload">
-                <span class="mb-upload-icon"><i class="bi bi-cloud-arrow-up"></i></span>
-                <span class="mb-upload-title" data-upload="{% trans "Upload Art" %}"
-                      data-replace="{% trans "Replace Art" %}">{% trans "Upload Art" %}</span>
-                <span class="mb-upload-note">{% trans "Click or drop an image here (PNG, JPG or WebP)." %}</span>
-                {% if config.paths_step %}<span class="mb-upload-note">{% trans "Optional: without art, your map is printed on a grey board." %}</span>{% endif %}
-            </button>
-            <button type="button" id="mb-remove-art" class="btn btn-sm btn-danger mb-remove-art d-none">
-                <i class="bi bi-x-circle me-1"></i>{% trans "Remove art" %}
-            </button>
-        </div>
+        {% trans "Upload Art" as upload_title %}{% trans "Replace Art" as replace_title %}
+        {% trans "Click or drop an image here (PNG, JPG or WebP)." as upload_note %}
+        {% if config.paths_step %}{% trans "Optional: without art, your map is printed on a grey background." as optional_note %}{% endif %}
+        {% include 'the_keep/includes/builder_upload.html' with id='mb-upload' clear_id='mb-remove-art' wrap_class='mb-art-drop' title=upload_title replace_title=replace_title note=upload_note optional_note=optional_note %}
     </div>
     <input type="file" id="mb-upload-input" accept="image/png,image/jpeg,image/webp" class="d-none">
     <!-- Upload progress and problems, popping up over the map -->
@@ -152,7 +144,7 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
     <div id="mb-clearing-count" class="d-none" aria-live="polite"></div>
 
     <!-- Edit pop-up for the selected clearing, forest or building -->
-    <div id="mb-popover" role="dialog" aria-label="{% trans 'Edit' %}">
+    <div id="mb-popover" class="bu-pop" role="dialog" aria-label="{% trans 'Edit' %}">
         <div id="mb-pop-prompt" class="mb-pop-prompt d-none">{% trans "Now click and drag to place this clearing's suit marker." %}</div>
         <div class="mb-pop-row">
             <div id="mb-pop-clearing" class="mb-pop-stepper">
@@ -160,7 +152,7 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
                 <span id="mb-pop-number" title="{% trans 'Clearing number' %}"></span>
                 <button type="button" id="mb-pop-plus" aria-label="{% trans 'Higher number' %}"><i class="bi bi-plus"></i></button>
             </div>
-            <div id="mb-pop-suits" class="mb-pop-suits">
+            <div id="mb-pop-suits" class="mb-pop-suits bu-pick">
                 <button type="button" data-suit="fox" title="{% trans 'Fox' %}" aria-label="{% trans 'Fox' %}" aria-pressed="false"><img alt=""></button>
                 <button type="button" data-suit="rabbit" title="{% trans 'Rabbit' %}" aria-label="{% trans 'Rabbit' %}" aria-pressed="false"><img alt=""></button>
                 <button type="button" data-suit="mouse" title="{% trans 'Mouse' %}" aria-label="{% trans 'Mouse' %}" aria-pressed="false"><img alt=""></button>
@@ -175,10 +167,8 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
             <button type="button" id="mb-pop-ruin" class="mb-pop-ruin d-none" title="{% trans 'Ruin' %}"
                     aria-label="{% trans 'Ruin' %}" aria-pressed="false"
                     style="background-image: url('{% static 'images/tts/assets/ruin.png' %}');"></button>
-            <button type="button" id="mb-pop-delete" class="mb-pop-delete" title="{% trans 'Delete' %}" aria-label="{% trans 'Delete' %}">
-                <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-                    <path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-                </svg>
+            <button type="button" id="mb-pop-delete" class="mb-pop-delete bu-x" title="{% trans 'Delete' %}" aria-label="{% trans 'Delete' %}">
+                {% include 'the_keep/includes/builder_x.html' %}
             </button>
         </div>
     </div>
@@ -215,13 +205,7 @@ generate_title. Load map_summary.css, map_builder.css, map_summary.js and map_bu
     </div>
 </div>
 <!-- Card introducing each step -->
-<div id="mb-step-card" class="mb-card-backdrop" aria-hidden="true">
-    <div class="mb-card" role="dialog" aria-modal="true" aria-labelledby="mb-card-heading">
-        <h3 id="mb-card-heading"></h3>
-        <p id="mb-card-hint"></p>
-        <button type="button" class="btn btn-primary px-4" id="mb-card-ok">{% trans 'Ok' %}</button>
-    </div>
-</div>
+{% include 'the_keep/includes/builder_step_card.html' with prefix='mb' %}
 {{ config|json_script:"map-builder-config" }}
 {% csrf_token %}
 </div>

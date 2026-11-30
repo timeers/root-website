@@ -1,5 +1,11 @@
-"""The Card Builder's Deck format: a Root deck card (craftable, Ambush! or
-Dominance) laid out from data.
+"""The Card Builder's Deck format: a Root deck card laid out from data.
+
+A card has a suit (one of the five, or a custom one: the user's own image and
+bar colour), a type (instant or persistent), a title, a crafting cost and a
+body: an effect (rich text) or a reward (reward icons and an instruction). The
+cost decides the layout: with none, the title goes in the top bar and the box
+sits where an Ambush! (instant) or Dominance (persistent) card has it; with a
+cost, the cost boards appear and the title moves into the box.
 
 A design in this format keeps its card in `design['deck']` (clean_deck has the
 shape). `display_list` turns it into positioned pieces -- rects, images, single
@@ -13,50 +19,68 @@ until a piece is there, an existing site image (PLACEHOLDERS) or a plain drawn
 shape stands in.
 """
 import hashlib
+import json
 import os
 from functools import lru_cache
 
 from . import card_text
 
 SUITS = ['fox', 'rabbit', 'mouse', 'bird', 'frog']
+CUSTOM = 'custom'                 # a custom suit: the user's image and bar colour
 SUIT_TAGS = {'fox': 'Fox', 'rabbit': 'Rabbit', 'mouse': 'Mouse', 'bird': 'Bird', 'frog': 'Frog'}
-KINDS = ['craftable', 'ambush', 'dominance']
-KIND_LABELS = {'craftable': 'Craftable', 'ambush': 'Ambush!', 'dominance': 'Dominance'}
-CRAFT_TYPES = ['item', 'persistent', 'instant']
+TYPES = ['instant', 'persistent']
+BODIES = ['effect', 'reward']     # what the box holds: rich text, or rewards + instruction
 COSTS = ['mouse', 'fox', 'rabbit', 'frog', 'wild']
 ITEMS = ['sword', 'boot', 'crossbow', 'hammer', 'tea', 'coin', 'torch', 'bag']
 REWARD_KINDS = ['item', 'vp', 'card', 'image']
-MAX_COST = 4                    # the top boards come in 1-4
+MAX_COST = 4                      # the top boards come in 1-4
 MAX_REWARDS = 2
-VP_MIN, VP_MAX = 1, 9
+VP_MIN, VP_MAX = -9, 9            # never 0
+VP_VALUES = [n for n in range(VP_MIN, VP_MAX + 1) if n]
 TITLE_MAX = 60
 INSTRUCTION_MAX = 60
-TEXT_MAX = 250                  # visible characters of a description (boxes are fixed)
+TEXT_MAX = 250                    # visible characters of a description (an icon is 1)
 DEFAULT_INSTRUCTION = 'Then discard.'
-REWARD_SLOTS = ['reward-1', 'reward-2']   # image slots (card_builder_http)
+DEFAULT_CUSTOM_COLOR = '#808080'
 
 INK = '#1b1b1b'
-BAR_TEXT = {'ambush': 'Ambush!', 'dominance': 'Dominance'}
 
 # ---- Tune these: the crafting-cost icons ----
 # Icons on the bottom-left board: one size for every icon, as a fraction of the
 # board's width.
-SIDE_COST_ICON = 0.48
+SIDE_COST_ICON = 0.65
 # Where they sit, by how many there are (index 0 = one cost ... 3 = four costs):
 # (centre x, centre y) as fractions of the board's width and height, in cost
 # order. Only the stagger changes with the count. The preview reads these too.
 SIDE_COST_STAGGER = [
-    [(0.50, 0.50)],
-    [(0.62, 0.30), (0.38, 0.70)],
-    [(0.64, 0.20), (0.36, 0.50), (0.64, 0.80)],
-    [(0.32, 0.17), (0.68, 0.39), (0.32, 0.61), (0.68, 0.83)],
+    [(0.49, 0.49)],
+    [(0.62, 0.26), (0.33, 0.70)],
+    [(0.64, 0.28), (0.64, 0.72), (0.36, 0.50)],
+    [(0.36, 0.50), (0.50, 0.28), (0.50, 0.72), (0.64, 0.50)],
 ]
-# Icons on the top-right board: inset from its ends (fraction of its width) and
-# their size (fraction of its height).
-TOP_COST_PAD = 0.06
-TOP_COST_ICON = 0.72
+# Which cost goes at each of those spots, by count (indexes into the card's
+# costs, 0 = the first). The spots are drawn in their SIDE_COST_STAGGER order,
+# so a later one overlaps an earlier one; this only changes which cost sits
+# where. Three costs: the first on top, the second in the middle (drawn last, so
+# in front), the third at the bottom behind it.
+SIDE_COST_ORDER = [
+    [0],
+    [0, 1],
+    [0, 2, 1],
+    [1, 0, 2, 3],
+]
+# The top-right board (plank/top/<count>.svg): its height in points, the same for
+# every count (its width follows its art's own shape, so it's scaled, never
+# stretched), and its icons' size in points (the card is 180 x 249.12 pt).
+TOP_COST_BOARD_H = 13.74
+TOP_COST_ICON = 14.72
+# The icons' inset from the board's ends (fraction of its width).
+TOP_COST_PAD = 0.02
+# Moves the top board's icons down from its centre, as a fraction of the board's
+# height: 0 keeps them centred, negative moves them up.
+TOP_COST_DY = -0.02
 # Suits without a bottom board of their own borrow one.
-SIDE_BOARD_SUIT = {'frog': 'rabbit'}
+SIDE_BOARD_SUIT = {'frog': 'bird', 'custom': 'bird'}
 
 # Where everything goes, as fractions of the card (x of its width, y of its
 # height) or points (text sizes). Artwork is drawn at its own size (the SVGs are
@@ -64,34 +88,49 @@ SIDE_BOARD_SUIT = {'frog': 'rabbit'}
 # height) are only for placeholders while a piece's art is missing.
 LAYOUT = {
     'bar': {'h': 0.113},
+    # The thin line just under the top bar: its thickness in points, its colour,
+    # and a gap between it and the bar (points; 0 = touching).
+    'bar_line': {'width': 0.8, 'color': '#ffffff', 'gap': 0.0},
     'circle': {'cx': 0.147, 'cy': 0.105, 'r': 0.103},
-    'bar_text': {'right': 0.95, 'baseline': 0.083, 'size': 17},
+    # The suit circle's white ring when it's a custom suit (points).
+    'circle_ring': {'width': 1.6, 'color': '#ffffff'},
+    # A card with no cost has its title in the bar: right-aligned at `right`.
+    # Its size follows its length: a title as wide as `full_until` (or narrower)
+    # gets `size`, one as wide as `min_from` (or wider) gets `min`, and widths
+    # between scale evenly. It also shrinks to fit between `left` (clear of the
+    # suit circle) and `right`, but never below `min`.
+    'bar_title': {'right': 0.95, 'left': 0.27, 'baseline': 0.083, 'size': 16, 'min': 14, 'spacing': 0.0,
+                  'full_until': 'Ambush!', 'min_from': 'Dominance'},
     # Anchored by its top-right corner.
-    'top_cost': {'right': 0.95, 'top': 0.035, 'fallback_h': 0.058, 'fallback_slot': 0.08},
+    'top_cost': {'right': 0.9433, 'top': 0.04, 'fallback_h': 0.058, 'fallback_slot': 0.08},
     # Anchored by its bottom-left corner.
-    'side_cost': {'left': 0.04, 'bottom': 0.972, 'fallback': (0.155, 0.163)},
-    # Text boxes: anchored by their bottom-right (craftable) or bottom-centre
-    # (ambush); padding as fractions of the box.
+    'side_cost': {'left': 0.045, 'bottom': 0.95, 'fallback': (0.155, 0.163)},
+    # Text boxes, anchored by their bottom and their right edge or centre;
+    # padding as fractions of the box. `box` is a card with a cost; without one,
+    # an instant card's box sits at `instant_box` (where an Ambush! card has it)
+    # and a persistent card's at `persistent_box` (where a Dominance card has it).
     'box': {'right': 0.958, 'bottom': 0.972, 'pad_x': 0.06, 'pad_y': 0.1, 'fallback': (0.74, 0.2)},
-    'ambush_box': {'cx': 0.5, 'bottom': 0.915, 'pad_x': 0.06, 'pad_y': 0.1, 'fallback': (0.74, 0.2)},
-    # Dominance: the stone box (when no template brings its own) is centred at
-    # `top`; the win-condition text goes in `text` (x, y, w, h) either way.
-    'dominance_box': {'cx': 0.5, 'top': 0.6, 'fallback': (0.73, 0.227)},
-    'dominance_text': {'x': 0.18, 'y': 0.62, 'w': 0.64, 'h': 0.185},
-    'title': {'size': 15, 'min': 8, 'gap': 0.008},
+    'instant_box': {'cx': 0.5, 'bottom': 0.915, 'pad_x': 0.06, 'pad_y': 0.1, 'fallback': (0.74, 0.2)},
+    'persistent_box': {'cx': 0.5, 'bottom': 0.827, 'pad_x': 0.06, 'pad_y': 0.1, 'fallback': (0.73, 0.227)},
+    # Box titles: largest and smallest size (points), the gap below (fraction of
+    # the card's height), and extra space between letters as a fraction of the
+    # font size (0 = the font's own spacing; 0.03 spreads it a little).
+    'title': {'size': 12, 'min': 8, 'gap': 0.005, 'spacing': 0.042},
     'text': {'size': 9.5, 'min': 6},
     # Rewards row: icons, a comma between rewards (its size and its gap each side
     # as fractions of the icon), then the instruction.
-    'rewards': {'icon': 0.085, 'gap': 0.02, 'instruction_w': 0.22, 'instruction_size': 9,
-                'comma_size': 0.75, 'comma_gap': 0.06, 'comma_baseline': 0.92},
+    'rewards': {'icon': 0.13, 'gap': 0.02, 'instruction_w': 0.22, 'instruction_size': 8,
+                'comma_size': 0.6, 'comma_gap': 0.06, 'comma_baseline': 0.92},
 }
 COLORS = {
     'plank': '#9a6a3f', 'plank_edge': '#5c3b1e',
     'parchment': '#f1e2bd', 'stone': '#d4d4d0', 'box_edge': '#3d3020',
-    'dominance_paper': '#f3ead3', 'wild': '#d9c7a1',
+    'wild': '#d9c7a1',
 }
-BOX_STYLE = {'item': 'parchment', 'instant': 'parchment', 'persistent': 'stone',
-             'ambush': 'ambush', 'dominance': 'stone'}
+# The box's art, by type and whether the card has a cost (an instant card
+# without one has the Ambush! box).
+BOX_STYLE = {'instant': {'cost': 'parchment', 'none': 'ambush'},
+             'persistent': {'cost': 'stone', 'none': 'stone'}}
 
 ASSET_DIR = 'card_builder/deck'
 # Every piece of artwork by name; each may be supplied as <name>.png or .svg
@@ -102,15 +141,14 @@ ASSET_NAMES = (
     + [f'plank/side/{s}' for s in SUITS if s not in SIDE_BOARD_SUIT]
     + ['box/parchment', 'box/stone', 'box/ambush', 'bar_texture']
     + [f'reward/item/{i}' for i in ITEMS] + ['reward/vp', 'reward/card']
-    + [f'reward/vp/{n}' for n in range(VP_MIN, VP_MAX + 1)]
-    + [f'dominance/{s}' for s in SUITS]
+    + [f'reward/vp/{n}' for n in VP_VALUES]
 )
 PLACEHOLDERS = {
     **{f'suit/{s}': f'images/tags/{SUIT_TAGS[s]}_Tag.png' for s in SUITS},
     'cost/fox': 'pdf/inline/fox_craft.png', 'cost/mouse': 'pdf/inline/mouse_craft.png',
     'cost/rabbit': 'pdf/inline/rabbit_craft.png', 'cost/frog': 'images/tags/Frog_Tag.png',
     **{f'reward/item/{i}': f'pdf/inline/item_{i}.png' for i in ITEMS},
-    **{f'reward/vp/{n}': f'pdf/inline/{n}VP.png' for n in range(VP_MIN, VP_MAX + 1)},
+    **{f'reward/vp/{n}': f'pdf/inline/{n}VP.png' for n in VP_VALUES},
     'reward/card': 'pdf/inline/+card.png',
     # Ambush! has no box of its own yet.
     'box/ambush': f'{ASSET_DIR}/box/parchment.svg',
@@ -124,11 +162,18 @@ def suit_color(suit):
     return SUIT_HEX[SUIT_TAGS.get(suit, 'Fox')].lower()
 
 
+def bar_color(deck):
+    """The top bar's colour: the suit's own, or a custom suit's chosen one."""
+    if deck.get('suit') == CUSTOM:
+        return (deck.get('custom') or {}).get('color') or DEFAULT_CUSTOM_COLOR
+    return suit_color(deck.get('suit'))
+
+
 def default_deck():
     return {
-        'suit': 'fox', 'kind': 'craftable', 'bar_color': suit_color('fox'), 'title': '',
-        'craft': {'type': 'item', 'cost': [], 'rewards': [], 'instruction': DEFAULT_INSTRUCTION},
-        'text': '',
+        'suit': 'fox', 'custom': {'image': None, 'color': DEFAULT_CUSTOM_COLOR},
+        'type': 'instant', 'title': '', 'cost': [],
+        'body': 'effect', 'rewards': [], 'instruction': DEFAULT_INSTRUCTION, 'text': '',
     }
 
 
@@ -147,61 +192,62 @@ def _clean_reward(raw, image_keys):
             value = int(raw.get('value'))
         except (TypeError, ValueError):
             value = 1
-        return {'kind': 'vp', 'value': min(max(value, VP_MIN), VP_MAX)}
+        return {'kind': 'vp', 'value': min(max(value, VP_MIN), VP_MAX) or 1}
     if kind == 'card':
         return {'kind': 'card'}
-    image = raw.get('image')
-    return {'kind': 'image', 'image': image if image in image_keys else None}
+    image = raw.get('image')   # an image reward without its upload is dropped
+    return {'kind': 'image', 'image': image} if image in image_keys else None
 
 
 def clean_deck(raw, image_keys, hex_re):
-    """The deck block, every field checked; fields the kind doesn't use are kept
-    (so switching kind back loses nothing) but not drawn."""
+    """The deck block, every field checked and anything missing defaulted. A custom
+    suit's image and colour are kept while an official suit is chosen (not drawn),
+    so switching back restores them; both bodies are kept, only the chosen one
+    is drawn."""
     raw = raw if isinstance(raw, dict) else {}
     base = default_deck()
-    suit = _choice(raw.get('suit'), SUITS, base['suit'])
-    craft = raw.get('craft') if isinstance(raw.get('craft'), dict) else {}
-    cost = [c for c in (craft.get('cost') or []) if c in COSTS][:MAX_COST] if isinstance(craft.get('cost'), list) else []
-    rewards = craft.get('rewards') if isinstance(craft.get('rewards'), list) else []
-    rewards = [r for r in (_clean_reward(r, image_keys) for r in rewards[:MAX_REWARDS]) if r]
-    instruction = craft.get('instruction')
-    bar = raw.get('bar_color')
+    custom = raw.get('custom') if isinstance(raw.get('custom'), dict) else {}
+    color = custom.get('color')
+    cost = raw.get('cost') if isinstance(raw.get('cost'), list) else []
+    rewards = raw.get('rewards') if isinstance(raw.get('rewards'), list) else []
+    instruction = raw.get('instruction')
     return {
-        'suit': suit,
-        'kind': _choice(raw.get('kind'), KINDS, base['kind']),
-        'bar_color': bar.lower() if isinstance(bar, str) and hex_re.match(bar) else suit_color(suit),
-        'title': raw['title'].strip()[:TITLE_MAX] if isinstance(raw.get('title'), str) else '',
-        'craft': {
-            'type': _choice(craft.get('type'), CRAFT_TYPES, 'item'),
-            'cost': cost,
-            'rewards': rewards,
-            'instruction': instruction.strip()[:INSTRUCTION_MAX] if isinstance(instruction, str) else DEFAULT_INSTRUCTION,
+        'suit': _choice(raw.get('suit'), SUITS + [CUSTOM], base['suit']),
+        'custom': {
+            'image': custom.get('image') if custom.get('image') in image_keys else None,
+            'color': color.lower() if isinstance(color, str) and hex_re.match(color) else DEFAULT_CUSTOM_COLOR,
         },
-        'text': card_text.sanitize(raw.get('text') or '', max_chars=TEXT_MAX) if isinstance(raw.get('text'), str) else '',
+        'type': _choice(raw.get('type'), TYPES, base['type']),
+        'title': raw['title'].strip()[:TITLE_MAX] if isinstance(raw.get('title'), str) else '',
+        'cost': [c for c in cost if c in COSTS][:MAX_COST],
+        'body': _choice(raw.get('body'), BODIES, base['body']),
+        'rewards': [r for r in (_clean_reward(r, image_keys) for r in rewards) if r][:MAX_REWARDS],
+        'instruction': instruction.strip()[:INSTRUCTION_MAX] if isinstance(instruction, str) else DEFAULT_INSTRUCTION,
+        'text': card_text.sanitize(raw['text'], max_chars=TEXT_MAX) if isinstance(raw.get('text'), str) else '',
     }
 
 
 def image_keys(deck):
-    """The upload keys a deck block refers to (its custom-image rewards)."""
-    craft = (deck or {}).get('craft') or {}
-    return {r.get('image') for r in craft.get('rewards') or [] if r.get('kind') == 'image'} - {None}
+    """The upload keys a deck block refers to: its custom suit's image and its
+    image rewards (kept whichever suit or body is showing)."""
+    deck = deck or {}
+    keys = {r.get('image') for r in deck.get('rewards') or [] if r.get('kind') == 'image'}
+    keys.add((deck.get('custom') or {}).get('image'))
+    return keys - {None}
 
 
 def card_name(deck):
-    """The card's name: a craftable card's title; '<Suit> Ambush' / '<Suit> Dominance'."""
-    suit = SUIT_TAGS.get(deck.get('suit'), 'Fox')
-    if deck.get('kind') == 'ambush':
-        return f'{suit} Ambush'
-    if deck.get('kind') == 'dominance':
-        return f'{suit} Dominance'
+    """The card's name: its title."""
     return deck.get('title') or ''
 
 
 def card_tags(deck):
-    """CardTag values: the suit, then Dominance for a dominance card (the suit
-    first, as Discord colours an embed by the first tag)."""
-    suit = SUIT_TAGS.get(deck.get('suit'), 'Fox')
-    return [suit, 'Dominance'] if deck.get('kind') == 'dominance' else [suit]
+    """CardTag values: an official suit's tag (a custom suit has none), plus
+    Dominance for a card with no cost and "Dominance" in its title."""
+    tags = [] if deck.get('suit') == CUSTOM else [SUIT_TAGS.get(deck.get('suit'), 'Fox')]
+    if not deck.get('cost') and 'dominance' in (deck.get('title') or '').lower():
+        tags.append('Dominance')
+    return tags
 
 
 # ---------- Assets ----------
@@ -251,6 +297,22 @@ def assets_config():
     return out
 
 
+def constants_digest(module):
+    """Fingerprint of a module's layout settings (its upper-case constants that are
+    plain data: LAYOUT, SIDE_COST_STAGGER, SIDE_COST_ORDER, TOP_COST_ICON, ...):
+    part of a design's fingerprint, so changing one redraws the cards it affects,
+    with no render version to bump."""
+    settings = {}
+    for name, value in sorted(vars(module).items()):
+        if not name.isupper():
+            continue
+        try:
+            settings[name] = json.loads(json.dumps(value, sort_keys=True))
+        except (TypeError, ValueError):
+            continue   # not plain data (a compiled pattern, a set, ...)
+    return hashlib.md5(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
 def assets_digest():
     """Fingerprint of the artwork files in use (name, file, modified time): part
     of a Deck design's fingerprint, so new or edited artwork redraws its cards."""
@@ -289,14 +351,23 @@ def _img(items, key, name, x, y, w, h):
     return False
 
 
-def _line_x(text, style, size, x, anchor):
-    width = card_text.unit_width(text, style) * size
+def _line_width(text, style, size, spacing=0.0):
+    """A line's width: its glyphs, plus `spacing` points between letters."""
+    return card_text.unit_width(text, style) * size + max(len(text) - 1, 0) * spacing
+
+
+def _line_x(text, style, size, x, anchor, spacing=0.0):
+    width = _line_width(text, style, size, spacing)
     return x - width if anchor == 'end' else x - width / 2 if anchor == 'middle' else x
 
 
-def _text(items, key, text, style, size, x, baseline, fill=INK, anchor='start'):
-    items.append({'t': 'text', 'k': key, 'text': text, 'style': style, 'size': size,
-                  'x': _line_x(text, style, size, x, anchor), 'y': baseline, 'fill': fill})
+def _text(items, key, text, style, size, x, baseline, fill=INK, anchor='start', spacing=0.0):
+    """One line of text. `spacing` adds points between letters (letter spacing)."""
+    item = {'t': 'text', 'k': key, 'text': text, 'style': style, 'size': size,
+            'x': _line_x(text, style, size, x, anchor, spacing), 'y': baseline, 'fill': fill}
+    if spacing:
+        item['spacing'] = spacing
+    items.append(item)
 
 
 def _cost_icon(items, key, cost, x, y, size):
@@ -332,7 +403,7 @@ def _size(name, fallback_w, fallback_h):
 def _rewards(deck, images):
     """The rewards that can be drawn: [(kind, source)]."""
     out = []
-    for r in deck['craft']['rewards'][:MAX_REWARDS]:
+    for r in deck['rewards'][:MAX_REWARDS]:
         if r['kind'] == 'image':
             img = images.get(r.get('image'))
             if img and img.width and img.height:
@@ -350,7 +421,7 @@ def _reward(items, key, kind, src, x, y, size):
     elif kind == 'vp':
         if asset('reward/vp'):   # a laurel, the number written over it
             _img(items, key, 'reward/vp', x, y, size, size)
-            _text(items, key + '-n', f'+{src["value"]}', 'b', size * 0.42, x + size / 2, y + size * 0.62,
+            _text(items, key + '-n', f'{src["value"]:+d}', 'b', size * 0.42, x + size / 2, y + size * 0.62,
                   anchor='middle')
         else:
             _img(items, key, f'reward/vp/{src["value"]}', x, y, size, size)
@@ -361,27 +432,75 @@ def _reward(items, key, kind, src, x, y, size):
 
 def _bar(items, deck, W, H):
     L = LAYOUT
-    items.append({'t': 'rect', 'k': 'bar', 'x': 0, 'y': 0, 'w': W, 'h': L['bar']['h'] * H, 'fill': deck['bar_color']})
+    items.append({'t': 'rect', 'k': 'bar', 'x': 0, 'y': 0, 'w': W, 'h': L['bar']['h'] * H, 'fill': bar_color(deck)})
     _img_stretch(items, 'bar-texture', 'bar_texture', 0, 0, W, L['bar']['h'] * H)
+    line = L['bar_line']
+    if line['width'] > 0:
+        items.append({'t': 'rect', 'k': 'bar-line', 'x': 0, 'y': L['bar']['h'] * H + line['gap'],
+                      'w': W, 'h': line['width'], 'fill': line['color']})
 
 
-def _suit_circle(items, deck, W, H):
+def _suit_circle(items, deck, W, H, images):
+    """The suit circle, top left: an official suit's tag; a custom suit's image
+    cropped to the circle over the bar's colour (which shows through its clear
+    parts), with a white ring (its colour, ringed, until there's an image)."""
     c = LAYOUT['circle']
     r = c['r'] * W
-    _img(items, 'suit', f'suit/{deck["suit"]}', c['cx'] * W - r, c['cy'] * H - r, 2 * r, 2 * r)
+    cx, cy = c['cx'] * W, c['cy'] * H
+    if deck['suit'] != CUSTOM:
+        _img(items, 'suit', f'suit/{deck["suit"]}', cx - r, cy - r, 2 * r, 2 * r)
+        return
+    ring = LAYOUT['circle_ring']
+    img = images.get(deck['custom'].get('image'))
+    if img and img.width and img.height:
+        # The bar's colour behind it, showing through any clear parts.
+        items.append({'t': 'circle', 'k': 'suit-bg', 'cx': cx, 'cy': cy, 'r': r, 'fill': bar_color(deck)})
+        # Cover the circle's square; the circle clips it.
+        scale = max(2 * r / img.width, 2 * r / img.height)
+        w, h = img.width * scale, img.height * scale
+        items.append({'t': 'img', 'k': 'suit', 'upload': img.key, 'x': cx - w / 2, 'y': cy - h / 2, 'w': w, 'h': h,
+                      'circle': [cx, cy, r]})
+        items.append({'t': 'circle', 'k': 'suit-ring', 'cx': cx, 'cy': cy, 'r': r - ring['width'] / 2,
+                      'stroke': ring['color'], 'sw': ring['width']})
+    else:
+        items.append({'t': 'circle', 'k': 'suit', 'cx': cx, 'cy': cy, 'r': r - ring['width'] / 2,
+                      'fill': bar_color(deck), 'stroke': ring['color'], 'sw': ring['width']})
 
 
-def _bar_text(items, deck, W, H):
-    text = BAR_TEXT.get(deck['kind'])
-    if text:
-        b = LAYOUT['bar_text']
-        _text(items, 'bar-text', text, 'lum', b['size'], b['right'] * W, b['baseline'] * H, anchor='end')
+def _fit_size(text, max_w, spec):
+    """The largest size up to spec['size'] at which `text` (Luminari, with
+    spec['spacing'] letter spacing, which scales with it) fits max_w; never below
+    spec['min']."""
+    unit = card_text.unit_width(text, 'lum') + max(len(text) - 1, 0) * spec['spacing']
+    return spec['size'] if unit <= 0 else max(spec['min'], min(spec['size'], max_w / unit))
 
 
-def _title_size(title, max_w):
-    t = LAYOUT['title']
-    unit = card_text.unit_width(title, 'lum')
-    return t['size'] if unit <= 0 else max(t['min'], min(t['size'], max_w / unit))
+def _lum_unit(text, spacing):
+    return card_text.unit_width(text, 'lum') + max(len(text) - 1, 0) * spacing
+
+
+def _scaled_size(text, max_w, spec):
+    """spec['size'] for text up to as wide as spec['full_until'], spec['min']
+    from as wide as spec['min_from'], evenly between; then capped to fit max_w
+    (never below spec['min'])."""
+    unit = _lum_unit(text, spec['spacing'])
+    full, least = _lum_unit(spec['full_until'], spec['spacing']), _lum_unit(spec['min_from'], spec['spacing'])
+    t = min(max((unit - full) / (least - full), 0), 1) if least > full else (1 if unit > full else 0)
+    size = spec['size'] - t * (spec['size'] - spec['min'])
+    if unit > 0:
+        size = min(size, max_w / unit)
+    return max(spec['min'], size)
+
+
+def _bar_title(items, deck, W, H):
+    """A card with no cost: its title in the top bar, right-aligned."""
+    title = deck['title']
+    if not title:
+        return
+    b = LAYOUT['bar_title']
+    size = _scaled_size(title, (b['right'] - b['left']) * W, b)
+    _text(items, 'bar-title', title, 'lum', size, b['right'] * W, b['baseline'] * H, anchor='end',
+          spacing=b['spacing'] * size)
 
 
 def _para(items, key, laid, x, top, w, clip, align='center'):
@@ -405,7 +524,7 @@ def _fixed_box(items, W, H, spec, style, title, body):
 
     pad_x, pad_y = spec['pad_x'] * bw, spec['pad_y'] * bh
     ix, iy, iw, ih = x0 + pad_x, y0 + pad_y, bw - 2 * pad_x, bh - 2 * pad_y
-    title_size = _title_size(title, iw) if title else 0
+    title_size = _fit_size(title, iw, L['title']) if title else 0
     gap = L['title']['gap'] * H if title else 0
     room = max(ih - title_size - gap, 0)
 
@@ -427,6 +546,7 @@ def _fixed_box(items, W, H, spec, style, title, body):
     y = iy + max(ih - content_h, 0) / 2
     if title:
         _text(items, 'title', title, 'lum', title_size, x0 + bw / 2, y + card_text.ASCENT * title_size,
+              spacing=L['title']['spacing'] * title_size,
               anchor='middle')
         y += title_size + gap
     if laid and laid['lines']:
@@ -459,20 +579,22 @@ def _fixed_box(items, W, H, spec, style, title, body):
 def _costs(items, deck, W, H):
     """The crafting cost, on the top-right board (one per count) and the suit's
     bottom-left board (icons staggered by count)."""
-    cost = deck['craft']['cost'][:MAX_COST]
+    cost = deck['cost'][:MAX_COST]
     if not cost:
         return
     n = len(cost)
     t = LAYOUT['top_cost']
     name = f'plank/top/{n}'
+    # Its art's shape, at the fixed height (the fallback's shape while it's missing).
     w, h = _size(name, n * t['fallback_slot'] * W, t['fallback_h'] * H)
+    w, h = w * TOP_COST_BOARD_H / h, TOP_COST_BOARD_H
     x, y = t['right'] * W - w, t['top'] * H
     _art(items, 'top-plank', name, x, y, w, h, COLORS['plank'], COLORS['plank_edge'], r=1.5)
-    icon = h * TOP_COST_ICON
+    icon = TOP_COST_ICON
     inner_x, inner_w = x + TOP_COST_PAD * w, w * (1 - 2 * TOP_COST_PAD)
     for i, c in enumerate(cost):
         cx = inner_x + inner_w * (i + 0.5) / n
-        _cost_icon(items, f'top-cost-{i}', c, cx - icon / 2, y + (h - icon) / 2, icon)
+        _cost_icon(items, f'top-cost-{i}', c, cx - icon / 2, y + (h - icon) / 2 + TOP_COST_DY * h, icon)
 
     s = LAYOUT['side_cost']
     suit = SIDE_BOARD_SUIT.get(deck['suit'], deck['suit'])
@@ -481,47 +603,29 @@ def _costs(items, deck, W, H):
     x, y = s['left'] * W, s['bottom'] * H - h
     _art(items, 'side-plank', name, x, y, w, h, COLORS['plank'], COLORS['plank_edge'], r=1.5)
     icon = SIDE_COST_ICON * w
-    for i, (c, (fx, fy)) in enumerate(zip(cost, SIDE_COST_STAGGER[n - 1])):
-        _cost_icon(items, f'side-cost-{i}', c, x + fx * w - icon / 2, y + fy * h - icon / 2, icon)
+    for i, ((fx, fy), k) in enumerate(zip(SIDE_COST_STAGGER[n - 1], SIDE_COST_ORDER[n - 1])):
+        _cost_icon(items, f'side-cost-{i}', cost[k], x + fx * w - icon / 2, y + fy * h - icon / 2, icon)
 
 
 def display_list(design, images, W, H):
     """The deck card as positioned pieces, drawn in order over the art."""
     deck = design['deck']
-    kind = deck['kind']
     items = []
-    if kind == 'dominance':
-        items.append({'t': 'rect', 'k': 'paper', 'x': 0, 'y': 0, 'w': W, 'h': H, 'fill': COLORS['dominance_paper']})
-        _bar(items, deck, W, H)
-        template = _img_stretch(items, 'template', f'dominance/{deck["suit"]}', 0, 0, W, H)
-        _suit_circle(items, deck, W, H)
-        _bar_text(items, deck, W, H)
-        if not template:   # a template brings its own box
-            spec = LAYOUT['dominance_box']
-            bw, bh = _size('box/stone', spec['fallback'][0] * W, spec['fallback'][1] * H)
-            _art(items, 'box', 'box/stone', spec['cx'] * W - bw / 2, spec['top'] * H, bw, bh,
-                 COLORS['stone'], COLORS['box_edge'], 0.8)
-        t = LAYOUT['dominance_text']
-        tx, ty, tw, th = t['x'] * W, t['y'] * H, t['w'] * W, t['h'] * H
-        if deck['text']:
-            laid = card_text.layout(deck['text'], tw, th, LAYOUT['text']['size'] + 1, LAYOUT['text']['min'])
-            _para(items, 'text', laid, tx, ty + max(th - laid['height'], 0) / 2, tw, (tx, ty, tw, th))
-        return items
-
     _bar(items, deck, W, H)
-    _suit_circle(items, deck, W, H)
-    if kind == 'ambush':
-        _bar_text(items, deck, W, H)
-        _fixed_box(items, W, H, LAYOUT['ambush_box'], 'ambush', '', ('para', deck['text']))
-        return items
-
-    craft = deck['craft']
-    _costs(items, deck, W, H)
-    if craft['type'] == 'item':
-        body = ('rewards', _rewards(deck, images), craft['instruction'])
+    _suit_circle(items, deck, W, H, images)
+    has_cost = bool(deck['cost'])
+    if deck['body'] == 'reward':
+        body = ('rewards', _rewards(deck, images), deck['instruction'])
     else:
         body = ('para', deck['text'])
-    _fixed_box(items, W, H, LAYOUT['box'], BOX_STYLE[craft['type']], deck['title'], body)
+    style = BOX_STYLE[deck['type']]['cost' if has_cost else 'none']
+    if has_cost:
+        _costs(items, deck, W, H)
+        _fixed_box(items, W, H, LAYOUT['box'], style, deck['title'], body)
+    else:
+        _bar_title(items, deck, W, H)
+        spec = LAYOUT['instant_box'] if deck['type'] == 'instant' else LAYOUT['persistent_box']
+        _fixed_box(items, W, H, spec, style, '', body)
     return items
 
 
@@ -575,13 +679,36 @@ def render(c, design, images, W, H, dpi):
             _draw_asset(c, item['src'], item['x'], item['y'], item['w'], item['h'], H, dpi)
         elif t == 'img':
             img = images.get(item['upload'])
-            if img:
+            if not img:
+                continue
+            circle = item.get('circle')
+            if circle:   # a custom suit's image, cropped to its circle
+                from .card_builder import _draw_image
+                cx, cy, r = circle
+                c.saveState()
+                path = c.beginPath()
+                path.circle(cx, H - cy, r)
+                c.clipPath(path, stroke=0, fill=0)
+                _draw_image(c, img, (item['x'], item['y'], item['w'], item['h']), W, H, dpi,
+                            visible=(cx - r, cy - r, cx + r, cy + r))
+                c.restoreState()
+            else:
                 path = _prepare_scaled_image(img.image.path, item['w'], item['h'], dpi=dpi)
                 c.drawImage(path, item['x'], H - item['y'] - item['h'], item['w'], item['h'], mask='auto')
+        elif t == 'circle':
+            c.saveState()
+            if item.get('fill'):
+                c.setFillColor(HexColor(item['fill']))
+            if item.get('stroke'):
+                c.setStrokeColor(HexColor(item['stroke']))
+                c.setLineWidth(item.get('sw', 0.5))
+            c.circle(item['cx'], H - item['cy'], item['r'],
+                     stroke=1 if item.get('stroke') else 0, fill=1 if item.get('fill') else 0)
+            c.restoreState()
         elif t == 'text':
             c.setFillColor(HexColor(item['fill']))
             c.setFont(card_text.FACES[item['style']], item['size'])
-            c.drawString(item['x'], H - item['y'], item['text'])
+            c.drawString(item['x'], H - item['y'], item['text'], charSpace=item.get('spacing', 0))
         elif t == 'para':
             clip = item.get('clip')
             if clip:   # text too long for its box: trimmed to it
@@ -590,6 +717,6 @@ def render(c, design, images, W, H, dpi):
                 path.rect(clip[0], H - clip[1] - clip[3], clip[2], clip[3])
                 c.clipPath(path, stroke=0, fill=0)
             card_text.draw(c, item['laid'], item['x'], item['top'], item['w'], H, item['fill'],
-                           item.get('align', 'center'))
+                           item.get('align', 'center'), dpi=dpi)
             if clip:
                 c.restoreState()

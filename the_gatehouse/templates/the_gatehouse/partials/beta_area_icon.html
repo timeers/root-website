@@ -1,0 +1,6 @@
+{% comment %}
+  A Beta Features area's icon (AREAS in the_gatehouse/beta_features.py): a mask
+  icon in the text colour when the area has one (the Forge logo), else a
+  Bootstrap icon. Context: area.
+{% endcomment %}
+{% if area.mask %}<span class="icon-mask {{ area.mask }} me-1" aria-hidden="true"></span>{% else %}<i class="bi bi-{{ area.icon }} me-1" aria-hidden="true"></i>{% endif %}

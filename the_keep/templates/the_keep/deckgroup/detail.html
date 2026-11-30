@@ -31,222 +31,33 @@
   {% endif %}
 
 
-{% if can_edit %}
-  <a href='{{ deckgroup.get_edit_url }}' class='btn btn-sm btn-warning'>Edit</a>
+</div>
+
+{% include 'the_keep/includes/deck_header.html' with name=deckgroup.name subtitle=deckgroup.post.title back_image=deckgroup.back_image count=deckgroup.card_count can_edit=can_edit_deck %}
+
+<div class="card p-3 mb-3">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h5 class="root-title m-0">{% trans "Cards" %}</h5>
+    {% if can_edit_deck %}
+      <button type="button" class="btn btn-sm btn-primary" id="add-card-btn" data-deckgroup-id="{{ deckgroup.id }}">
+        + {% trans "Add Card" %}
+      </button>
+    {% endif %}
+  </div>
+
+  <div id="card-list" class="row"{% if can_edit_deck and user.profile.tester and not deckgroup.source_fingerprint %} data-card-chooser="{% url 'card-builder-new' deckgroup.id %}"{% endif %}>
+    {% for card in cards %}
+      {% include "the_keep/deckgroup/partials/card_row.html" with can_edit=can_edit_deck %}
+    {% empty %}
+      <p class="text-muted ms-3">{% trans "No cards uploaded yet." %}</p>
+    {% endfor %}
+  </div>
+</div>
+
+{% include 'the_keep/includes/card_zoom_modal.html' with copy_link=True %}
+
+{% if can_edit_deck %}
+  {% include 'the_keep/deckgroup/partials/deck_editing.html' %}
 {% endif %}
 
-</div>
-
-
-  <div class="card p-3 mb-3">
-    <h2 class='root-title'>
-        {{ deckgroup.post.title }} - {{deckgroup.name}}
-    </h2>
-
-  </div>
-  
-  <div class="card p-3 mb-3">
-
-      <div class='mb-2'>
-
-        <img src="{{deckgroup.back_image.url}}"
-              class="img-fluid rounded"
-              style="max-width: 100px; height: auto; max-height: 200px; object-fit: contain;"
-              >
-      </div>
-
-    <div class="d-flex justify-content-between align-items-center mb-2">
-      <h5>{{ deckgroup.card_count }} {% trans "Cards" %}</h5>
-    </div>
-
-    <div id="card-list" class="row">
-        {% for card in cards %}
-            {% include "the_keep/deckgroup/partials/card_row.html" %}
-        {% empty %}
-            <p class="text-muted ms-3">{% trans "No cards uploaded yet." %}</p>
-        {% endfor %}
-    </div>
-  </div>
-
-
-
-<!-- Card Detail Modal -->
-<div class="modal fade" id="cardDetailModal" tabindex="-1">
-  <div class="modal-dialog modal-lg modal-dialog-centered">
-    <div class="modal-content">
-
-
-      <div class="modal-header">
-        <!-- Tags -->
-        <div id="card-detail-tags" class="mt-3"></div>
-        <div class="ms-auto d-flex align-items-center">
-          <i class="bi bi-link-45deg me-2"
-             id="copy-card-link-icon"
-             title="Copy link"
-             style="cursor: pointer; font-size: 1.5rem;"></i>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-      </div>
-      
-      <div class="modal-body text-center">
-        <!-- Large Card Image -->
-        <div class="mb-3">
-          <img id="card-detail-image" 
-               src="" 
-               class="img-fluid rounded" 
-               style="max-height: 500px; max-width: 100%;"
-               alt="Card">
-        </div>
-        <h5 class="h1 root-title text-center" id="card-detail-name"></h5>
-        <!-- Card Text -->
-        <div id="card-detail-text-container" style="display: none;">
-          <p id="card-detail-text" class="text-center"></p>
-        </div>
-
-        <!-- Card FAQs -->
-        <div id="card-detail-faqs-container" style="display: none;" class="mt-3 text-start">
-          <h6 class="text-center">Related FAQs</h6>
-          <div id="card-detail-faqs"></div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-</div>
-
-
-
-
-
-
 {% endblock content %}
-
-{% block scripts %}
-<script>
-
-    {% if not is_edit %}
-    function showCardModal(cardElement) {
-        // Get card data
-        const cardId = cardElement.dataset.cardId;
-        const cardName = cardElement.dataset.cardName;
-        const cardText = cardElement.dataset.cardText;
-        const cardImage = cardElement.dataset.cardImage;
-        const cardTags = cardElement.dataset.cardTags;
-
-        // Build the card URL with highlight_card parameter
-        const currentUrl = new URL(window.location.href);
-        currentUrl.searchParams.set('highlight_card', cardId);
-        const cardUrl = currentUrl.toString();
-
-        // Store the URL on the copy link icon
-        const copyLinkIcon = document.getElementById('copy-card-link-icon');
-        copyLinkIcon.dataset.cardUrl = cardUrl;
-
-        // Populate modal
-        document.getElementById('card-detail-name').textContent = cardName || '';
-        document.getElementById('card-detail-image').src = cardImage;
-
-        // Show/hide text
-        const descContainer = document.getElementById('card-detail-text-container');
-        const descElement = document.getElementById('card-detail-text');
-        if (cardText && cardText.trim()) {
-            descElement.textContent = cardText;
-            descContainer.style.display = 'block';
-        } else {
-            descContainer.style.display = 'none';
-        }
-
-        // Show tags
-        const tagsContainer = document.getElementById('card-detail-tags');
-        tagsContainer.innerHTML = '';
-
-        try {
-            const tags = JSON.parse(cardTags);
-            if (tags && tags.length > 0) {
-            tags.forEach(tag => {
-                const img = document.createElement('img');
-                img.className = 'lg-faction-icon';
-                img.src = `/static/images/tags/${tag}_Tag.png`;
-                img.alt = `${tag} Tag`;
-                img.style.margin = '0 8px';
-                tagsContainer.appendChild(img);
-            });
-            }
-        } catch (e) {
-            console.error('Error parsing tags:', e);
-        }
-
-        // Show FAQs
-        const cardFaqs = cardElement.dataset.cardFaqs;
-        const faqsContainer = document.getElementById('card-detail-faqs');
-        const faqsWrapper = document.getElementById('card-detail-faqs-container');
-        faqsContainer.innerHTML = '';
-
-        try {
-            const faqs = JSON.parse(cardFaqs);
-            if (faqs && faqs.length > 0) {
-                faqs.forEach(faq => {
-                    const div = document.createElement('div');
-                    div.className = 'mb-2 p-2 border rounded';
-                    div.innerHTML = `<strong>Q:</strong> ${faq.q}<br><strong>A:</strong> ${faq.a}`;
-                    faqsContainer.appendChild(div);
-                });
-                faqsWrapper.style.display = 'block';
-            } else {
-                faqsWrapper.style.display = 'none';
-            }
-        } catch (e) {
-            faqsWrapper.style.display = 'none';
-        }
-
-        // Show modal
-        new bootstrap.Modal(document.getElementById('cardDetailModal')).show();
-    }
-
-    // Handle copy link button
-    document.getElementById('copy-card-link-icon').addEventListener('click', async function() {
-        const cardUrl = this.dataset.cardUrl;
-        if (!cardUrl) return;
-
-        try {
-            await navigator.clipboard.writeText(cardUrl);
-
-            // Visual feedback - change icon temporarily
-            this.classList.remove('bi-link-45deg');
-            this.classList.add('bi-clipboard2-check', 'text-success');
-
-            setTimeout(() => {
-                this.classList.remove('bi-clipboard2-check', 'text-success');
-                this.classList.add('bi-link-45deg');
-            }, 1700);
-        } catch (err) {
-            console.error('Failed to copy link:', err);
-            alert('Failed to copy link.');
-        }
-    });
-
-    document.addEventListener('click', function(e) {
-        // Find the closest card element
-        const cardElement = e.target.closest('.card-hover');
-
-        // Ignore clicks on buttons
-        if (!cardElement || e.target.closest('button')) {
-            return;
-        }
-
-        showCardModal(cardElement);
-    });
-
-    {% if highlight_card_id %}
-    // Auto-open modal for highlighted card
-    document.addEventListener('DOMContentLoaded', function() {
-        const cardElement = document.querySelector('[data-card-id="{{ highlight_card_id }}"]');
-        if (cardElement) {
-            showCardModal(cardElement);
-        }
-    });
-    {% endif %}
-    {% endif %}
-</script>
-
-{% endblock scripts %}

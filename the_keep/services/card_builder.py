@@ -14,8 +14,9 @@ Design shape (coordinates are 0-1 fractions of the card, measured from the top
 left like SVG; sizes are points on the 180 x 249.12 pt card):
 
     {"v": 1, "format": "custom",
-     "background": {"color": "#ffffff", "image": null | key,
-                    "offset": 0.5},                  # see cover_rect
+     "background": {"color": "#808080", "image": null | key,
+                    "offset": 0.5},                  # always grey and centred:
+                                                     # see cover_rect
      "elements": [                                   # drawn bottom to top
         {"id": "art", "type": "image", "image": key | null,
          "x": 0.08, "y": 0.16, "w": 0.84},           # top left, width; height
@@ -25,7 +26,8 @@ left like SVG; sizes are points on the 180 x 249.12 pt card):
 
 Art is placed whole, like a FactionSheet's character images: moved, and scaled
 with its shape kept; the card's edge trims whatever hangs off it. The background
-image covers the card. The art and background geometry and the title fit are
+image covers the card, centred; without one the card is grey (DEFAULT_BACKGROUND,
+the Map Builder's MAP_BLANK). The art and background geometry and the title fit are
 mirrored in card_builder.js (art_rect, cover_rect, fitted_size): change them in
 both places. See docs/card-builder.md.
 """
@@ -35,13 +37,14 @@ import json
 import os
 import re
 import secrets
+import sys
 from io import BytesIO
 
-from . import card_deck
+from . import card_deck, card_text
 
 DESIGN_VERSION = 1
 # Bump to re-render every built card (the fingerprint includes it).
-CARD_BUILDER_RENDER_VERSION = 2
+CARD_BUILDER_RENDER_VERSION = 6
 
 # A ceiling on stored source images per card, not a choice offered to users: the
 # builder has one image per slot (background, art), and later formats may add a
@@ -58,11 +61,12 @@ ART_MIN_W, ART_MAX_W = 0.1, 2.5  # art width, card widths
 ART_PLACEHOLDER_ASPECT = 0.75   # height/width of the empty art frame (editor only)
 TITLE_MARGIN = 0.06             # title keeps this card fraction clear each side
 
-DEFAULT_BACKGROUND = '#ffffff'
+# A card without art is this grey (the Map Builder's MAP_BLANK): there's no
+# colour choice, the art or the grey.
+DEFAULT_BACKGROUND = '#808080'
 DEFAULT_TEXT_COLOR = '#000000'
-# Colour presets; the faction's or post's own colour joins each set (swatches()),
-# and the colour picker gives any other.
-BACKGROUND_SWATCHES = [('#ffffff', 'White'), ('#808080', 'Grey'), ('#000000', 'Black')]
+# The title's colour presets; the faction's or post's own colour joins them
+# (swatches()), and the colour picker gives any other.
 TITLE_SWATCHES = [('#000000', 'Black')]
 # The title's font toggle: (design font, label). Plain Baskerville stays in FONTS
 # for body text; titles use the bold.
@@ -75,22 +79,18 @@ FONTS = {
     'Baskerville-Bold': 'Baskerville-Bold',
 }
 
-# The formats the Format step offers. `steps` are the builder steps after Format,
-# in order (card_builder.js STEP_INFO names them): picking a format decides the
-# rest of the builder. A format whose steps depend on the card's kind gives
-# `steps_by_kind` instead (keyed by design['deck']['kind']); `labels` renames a
-# step for the format (the Deck's background step is its Art).
+# The card formats (templates). A card's format is chosen before the builder
+# opens (the deck page's "what kind of card?" chooser, card_format_picker.html)
+# and can't change after. `steps` are its builder steps, in order
+# (card_builder.js STEP_INFO names and explains them). `icon` and `hint` (one
+# sentence) are for the chooser, which lists the ready ones.
 FORMATS = [
-    {'key': 'custom', 'label': 'Custom', 'ready': True, 'steps': ['background', 'content', 'review'],
+    {'key': 'custom', 'label': 'Custom', 'ready': True, 'icon': 'bi-palette',
+     'steps': ['layout', 'text', 'review'],
      'hint': 'A title and a piece of art, placed wherever you like.'},
-    {'key': 'deck', 'label': 'Deck', 'ready': True,
-     'steps_by_kind': {'craftable': ['card', 'background', 'text', 'review'],
-                       'ambush': ['card', 'background', 'text', 'review'],
-                       'dominance': ['card', 'text', 'review']},
-     'labels': {'background': {'name': 'Art', 'heading': 'Art',
-                               'hint': 'The card\'s art fills the card behind the bars and boxes. '
-                                       'Drag it to position it.'}},
-     'hint': 'A suited card for a shared deck: craftable, Ambush! or Dominance.'},
+    {'key': 'deck', 'label': 'Deck', 'ready': True, 'icon': 'bi-collection',
+     'steps': ['layout', 'text', 'review'],
+     'hint': 'A suited card for a shared deck, with a crafting cost, an effect or a reward.'},
     {'key': 'vagabond', 'label': 'Vagabond', 'ready': False, 'hint': 'Vagabond character card.'},
     {'key': 'captain', 'label': 'Captain', 'ready': False, 'hint': 'Captain card.'},
     {'key': 'leader', 'label': 'Leader', 'ready': False, 'hint': 'Faction leader card.'},
@@ -98,6 +98,16 @@ FORMATS = [
     {'key': 'landmark', 'label': 'Landmark', 'ready': False, 'hint': 'Landmark card.'},
 ]
 FORMAT_KEYS = {f['key'] for f in FORMATS}
+
+
+def ready_formats():
+    """The formats a card can be made in now."""
+    return [f for f in FORMATS if f['ready']]
+
+
+def ready_format(key):
+    """`key` if it's a ready format, else None."""
+    return key if key in {f['key'] for f in ready_formats()} else None
 
 _ID_RE = re.compile(r'^[a-z0-9_-]{1,20}$')
 _KEY_RE = re.compile(r'^[0-9a-f]{8}$')
@@ -134,8 +144,8 @@ FORMAT_PRESETS = {
 
 
 def default_design(fmt=None, title=''):
-    """A design in format `fmt`, or with none chosen yet (None): the builder
-    then opens on its Format step."""
+    """A design in format `fmt`, or with none chosen yet (None: a card the
+    builder hasn't been given a format for; its page shows the chooser)."""
     preset = FORMAT_PRESETS.get(fmt, FORMAT_PRESETS['custom'])(title)
     return {
         'v': DESIGN_VERSION,
@@ -158,10 +168,6 @@ def migrate_design(design):
             el.pop('crop', None)
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 el.update(x=box[0], y=box[1], w=box[2])
-    # Deck costs were capped at 5 before the boards (1-4) came in.
-    craft = (design.get('deck') or {}).get('craft') if isinstance(design.get('deck'), dict) else None
-    if isinstance(craft, dict) and isinstance(craft.get('cost'), list):
-        craft['cost'] = [c for c in craft['cost'] if c in card_deck.COSTS][:card_deck.MAX_COST]
     return design
 
 
@@ -230,9 +236,10 @@ def clean_design(raw, image_keys):
         'v': DESIGN_VERSION,
         'format': raw.get('format') if raw.get('format') in FORMAT_KEYS else None,
         'background': {
-            'color': _color(background.get('color'), DEFAULT_BACKGROUND),
+            # Always grey and centred: the builder has no colour or position for it.
+            'color': DEFAULT_BACKGROUND,
             'image': _image_key(background.get('image'), image_keys),
-            'offset': _num(background.get('offset'), 0.5, 0, 1),
+            'offset': 0.5,
         },
         'elements': [],
     }
@@ -293,9 +300,13 @@ def design_fingerprint(design, images):
         'r': CARD_BUILDER_RENDER_VERSION,
         'd': design,
         'i': sorted((key, images[key].sha) for key in used if key in images),
+        # The layout settings: changing one (a margin, a size) redraws the cards.
+        'c': card_deck.constants_digest(sys.modules[__name__]),
     }
     if (design or {}).get('format') == 'deck':
+        payload['l'] = card_deck.constants_digest(card_deck)   # LAYOUT, the cost boards, ...
         payload['a'] = card_deck.assets_digest()   # new or edited artwork redraws it
+        payload['t'] = card_text.icons_digest((design.get('deck') or {}).get('text') or '')   # and icons
     return hashlib.md5(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -352,15 +363,16 @@ def _prepare_cropped_image(src_path, box, draw_w, draw_h, dpi):
     return out_path
 
 
-def _draw_image(c, image, rect, card_w, card_h, dpi):
+def _draw_image(c, image, rect, card_w, card_h, dpi, visible=None):
     """Draw `image` (a design-image row) at `rect` (points, top-left origin). Only
-    the part on the card is embedded: art hanging off it (Custom art, or a cover-
-    fitted background) would otherwise go into the PDF whole, on every card of a
-    sheet."""
+    the part on the card (or within `visible`, (x0, y0, x1, y1)) is embedded: art
+    hanging off it (Custom art, or a cover-fitted background) would otherwise go
+    into the PDF whole, on every card of a sheet."""
     from the_forge.pdf_engine import _prepare_scaled_image
     x, y, dw, dh = rect
-    vx0, vy0 = max(x, 0), max(y, 0)
-    vx1, vy1 = min(x + dw, card_w), min(y + dh, card_h)
+    bx0, by0, bx1, by1 = visible or (0, 0, card_w, card_h)
+    vx0, vy0 = max(x, bx0), max(y, by0)
+    vx1, vy1 = min(x + dw, bx1), min(y + dh, by1)
     if vx1 <= vx0 or vy1 <= vy0:
         return
     if (vx0, vy0, vx1, vy1) == (x, y, x + dw, y + dh):
@@ -434,11 +446,13 @@ def refresh_card_image(card, images):
     from django.core.files.base import ContentFile
     from the_forge.pdf_engine import CARD_PREVIEW_DPI, pdf_bytes_to_webp_bytes
 
-    fingerprint = design_fingerprint(card.design, images)
-    if card.front_image and fingerprint == card.design_fingerprint:
-        card.save()
-        return False
-    pdf = render_design_pdf(card.design, images)
+    # The card's text may use its faction's custom icons (card_icons).
+    with card_icons(card):
+        fingerprint = design_fingerprint(card.design, images)
+        if card.front_image and fingerprint == card.design_fingerprint:
+            card.save()
+            return False
+        pdf = render_design_pdf(card.design, images)
     webp = pdf_bytes_to_webp_bytes(pdf, dpi=CARD_PREVIEW_DPI, quality=90)
     card.front_image.save('front.webp', ContentFile(webp), save=False)
     card.design_fingerprint = fingerprint
@@ -493,49 +507,115 @@ def swatches(presets, theme_color=None):
     return out
 
 
+def cleaned_design(card, images=None):
+    """The card's design, cleaned (so it's always in today's shape), or a fresh
+    design when it has none. For the builder page and the printed sheet, which
+    read a stored design without saving it."""
+    images = images if images is not None else list(card.design_images.all())
+    if card.design:
+        with card_icons(card):
+            design, _ = clean_design(migrate_design(card.design), {i.key for i in images})
+        if design:
+            return design
+    return default_design(title=card.name or '')
+
+
+# ---------- A Forge faction's own inline icons ----------
+
+def icons_for_card(card):
+    """The custom inline icons a card may use: its Forge faction's own
+    (CustomInlineImage, custom_image_N; the same icons as its faction board's
+    text). A Forge card's faction is its own; a Keep card's is the Forge faction
+    that published its post, so a synced copy draws the same icons. {key: (path,
+    aspect, url, label)}, or {} (a Keep-only post has none)."""
+    from django.core.exceptions import ObjectDoesNotExist
+    from PIL import Image
+    from the_forge.inline_images import faction_custom_images
+    from the_forge.models import ForgedCard, ForgedFaction
+    try:
+        if isinstance(card, ForgedCard):
+            faction = card.group.piece.faction
+        else:
+            post_id = card.group.post_id if card.group_id else None
+            faction = ForgedFaction.objects.filter(published_post_id=post_id).first() if post_id else None
+    except ObjectDoesNotExist:
+        faction = None
+    icons = {}
+    for ci in faction_custom_images(faction):
+        if not ci.image:
+            continue
+        try:
+            path = ci.image.path
+            with Image.open(path) as im:
+                aspect = im.size[0] / im.size[1]
+        except (OSError, ValueError, NotImplementedError, ZeroDivisionError):
+            continue
+        icons[ci.keyword] = (path, aspect, ci.image.url, ci.name or ci.keyword)
+    return icons
+
+
+def card_icons(card):
+    """Within this block a card's text may use its faction's custom icons
+    (card_text.card_icons): cleaning, fingerprinting, laying out and drawing it."""
+    return card_text.card_icons(icons_for_card(card))
+
+
 def deck_config():
     """What the preview needs to lay out a Deck card (card_deck.js)."""
     from the_keep.models import SUIT_HEX
+    from the_forge.inline_images import picker_image_map, picker_keywords
     return {
         'layout': card_deck.LAYOUT, 'colors': card_deck.COLORS, 'box_style': card_deck.BOX_STYLE,
-        'assets': card_deck.assets_config(), 'bar_text': card_deck.BAR_TEXT, 'ink': card_deck.INK,
+        'assets': card_deck.assets_config(), 'ink': card_deck.INK,
         'suits': [{'key': s, 'label': card_deck.SUIT_TAGS[s], 'color': SUIT_HEX[card_deck.SUIT_TAGS[s]].lower()}
                   for s in card_deck.SUITS],
-        'kinds': [{'key': k, 'label': card_deck.KIND_LABELS[k]} for k in card_deck.KINDS],
-        'craft_types': card_deck.CRAFT_TYPES, 'costs': card_deck.COSTS, 'items': card_deck.ITEMS,
+        'default_custom_color': card_deck.DEFAULT_CUSTOM_COLOR,
+        'types': card_deck.TYPES, 'costs': card_deck.COSTS, 'items': card_deck.ITEMS,
         'limits': {'cost': card_deck.MAX_COST, 'rewards': card_deck.MAX_REWARDS, 'vp_min': card_deck.VP_MIN,
                    'vp_max': card_deck.VP_MAX, 'title': card_deck.TITLE_MAX,
                    'instruction': card_deck.INSTRUCTION_MAX, 'text': card_deck.TEXT_MAX},
         'default_instruction': card_deck.DEFAULT_INSTRUCTION,
-        'reward_slots': card_deck.REWARD_SLOTS,
         'side_cost_icon': card_deck.SIDE_COST_ICON, 'side_cost_stagger': card_deck.SIDE_COST_STAGGER,
-        'top_cost_pad': card_deck.TOP_COST_PAD, 'top_cost_icon': card_deck.TOP_COST_ICON,
+        'side_cost_order': card_deck.SIDE_COST_ORDER,
+        'top_cost_board_h': card_deck.TOP_COST_BOARD_H, 'top_cost_icon': card_deck.TOP_COST_ICON,
+        'top_cost_pad': card_deck.TOP_COST_PAD,
+        'top_cost_dy': card_deck.TOP_COST_DY,
         'side_board_suit': card_deck.SIDE_BOARD_SUIT,
-        # The Forge rich-text editor's buttons the description offers.
-        'rich_buttons': ['bold', 'italic', 'bolditalic'],
+        # The Forge rich-text editor's buttons the description offers, and its
+        # inline icons (picker order; card_text has their shapes).
+        'rich_buttons': ['bold', 'italic', 'bolditalic', 'image'],
+        # The card's own (its faction's custom icons, card_icons) come first.
+        'inline_keywords': card_text.card_icon_keys()
+                           + [k for k in picker_keywords() if k in card_text.icon_keys()],
+        'inline_icons': card_text.icons_config(),
+        # The editor's keyword -> URL map (it drops icons it can't find here).
+        'inline_icon_urls': {**picker_image_map(),
+                             **{k: v['url'] for k, v in card_text.icons_config().items()
+                                if k in card_text.card_icon_keys()}},
     }
 
 
-def builder_config(card, *, urls, back_url, theme_color=None, locked_format=None, notice=None):
+def _deck_config_for(card):
+    with card_icons(card):
+        return deck_config()
+
+
+def builder_config(card, *, urls, back_url, theme_color=None, notice=None, show_intros=False):
     """The JSON the builder page reads (json_script 'card-builder-config')."""
     w, h = card_size()
     images = list(card.design_images.all())
-    design = migrate_design(card.design) or default_design(title=card.name or '')
+    design = cleaned_design(card, images)
     return {
         'card': {'w': w, 'h': h, 'id': card.pk},
         'design': design,
         'images': [image_payload(i) for i in images],
         'front_url': card.front_image.url if card.front_image else None,
-        # Each ready format carries its starting design (`preset`), which the
-        # builder applies when the format is locked in.
-        'formats': [{**f, 'preset': FORMAT_PRESETS[f['key']]('')} if f['key'] in FORMAT_PRESETS else f
-                    for f in FORMATS],
-        'deck': deck_config(),
+        # The formats' steps (the card's own format is fixed).
+        'formats': FORMATS,
+        'deck': _deck_config_for(card),
         'fonts': list(FONTS),
-        'swatches': {'background': swatches(BACKGROUND_SWATCHES, theme_color),
-                     'title': swatches(TITLE_SWATCHES, theme_color)},
+        'swatches': {'title': swatches(TITLE_SWATCHES, theme_color)},
         'title_fonts': [{'font': f, 'label': label} for f, label in TITLE_FONTS],
-        'locked_format': locked_format,
         'limits': {
             'images': MAX_DESIGN_IMAGES, 'size_min': SIZE_MIN, 'size_max': SIZE_MAX,
             'art_min_w': ART_MIN_W, 'art_max_w': ART_MAX_W, 'art_placeholder_aspect': ART_PLACEHOLDER_ASPECT,
@@ -544,5 +624,7 @@ def builder_config(card, *, urls, back_url, theme_color=None, locked_format=None
         },
         'back_url': back_url,
         'notice': notice,
+        # Each step's card opens by itself until the user's first saved card.
+        'show_intros': show_intros,
         **urls,
     }

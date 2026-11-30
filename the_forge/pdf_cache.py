@@ -205,12 +205,14 @@ def fingerprint_cards(faction):
 
 
 def _sheet_payload(sheet):
+    from .inline_images import faction_custom_images
     steps = list(sheet.phase_steps.all().order_by('phase', 'number', 'pk'))
     payload = {
         'faction': _faction_payload_for_render(sheet.faction),
         'sheet': _serialize_instance(sheet),
         'character_images': _serialize_qs(sheet.character_images.all(), order_by=('order', 'pk')),
-        'custom_inline_images': _serialize_qs(sheet.custom_inline_images.all(), order_by=('slot', 'pk')),
+        # The faction's own icons (custom_image_N), which the sheet's text draws.
+        'custom_inline_images': _serialize_qs(faction_custom_images(sheet.faction), order_by=('slot', 'pk')),
         'abilities': _serialize_qs(sheet.abilities.all(), order_by=('order', 'pk')),
         'content_boxes': _serialize_qs(sheet.content_boxes.all(), order_by=('order', 'pk')),
         'card_piles': _serialize_qs(sheet.card_piles.all(), order_by=('number', 'pk')),

@@ -8787,3 +8787,207 @@ class RdlImportTests(TestCase):
         self.assertFalse(Stage.objects.filter(name__in=['26', '27']).exists())
         game26.refresh_from_db()
         self.assertEqual(game26.round, round26)
+
+
+class RdlDeletedGamesTests(TestCase):
+    """check_all_league_rounds: a game missing from its round's API list is
+    deleted only when RDL 404s it, moved when RDL has it under another round,
+    and otherwise left alone."""
+
+    def setUp(self):
+        self.tournament = Tournament.objects.create(name='Root Digital League')
+        self.stage = Stage.objects.create(tournament=self.tournament, name='LH', order=1)
+        self.lh04 = Round.objects.create(name='LH04', stage=self.stage, tournament=self.tournament,
+                                         round_number=4, league_tournament_id='27')
+        self.lh05 = Round.objects.create(name='LH05', stage=self.stage, tournament=self.tournament,
+                                         round_number=5, league_tournament_id='28')
+        self.listed = {}     # round league_tournament_id / name -> API ids listed for it
+        self.details = {}    # league_id -> 404 / 500 / Exception / match dict (a 200)
+        self.calls = []
+
+        for target in ('the_warroom.tasks.send_discord_message_task.delay',
+                       'the_warroom.tasks.send_rich_discord_message_task.delay',
+                       'the_warroom.tasks.time.sleep'):
+            patcher = mock.patch(target)
+            setattr(self, target.rsplit('.', 2)[-2] + '_mock', patcher.start())
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch('the_warroom.tasks.requests.get', side_effect=self._get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # ── helpers ──
+
+    def _response(self, payload=None, status=200):
+        import requests
+        response = mock.Mock(status_code=status)
+        response.json.return_value = payload
+        if status >= 400:
+            response.raise_for_status.side_effect = requests.HTTPError(str(status))
+        return response
+
+    def _get(self, url, params=None, **kw):
+        from the_warroom.tasks import BASE_URL
+        self.calls.append((url, params))
+        if url == BASE_URL:
+            key = params.get('tournament') or params.get('tournament__name')
+            if key not in self.listed:
+                return self._response({'detail': 'bad'}, status=400)
+            ids = self.listed[key]
+            return self._response({'count': len(ids), 'next': None,
+                                   'results': [{'id': int(i)} for i in ids]})
+        league_id = url[len(BASE_URL):].strip('/')
+        answer = self.details.get(league_id, {'id': int(league_id), 'tournament': '27'})
+        if answer is Exception:
+            import requests
+            raise requests.ConnectionError('down')
+        if isinstance(answer, int):
+            return self._response(None, status=answer)
+        return self._response(answer)
+
+    def _games(self, league_round, *ids):
+        return [Game.objects.create(round=league_round, league_id=str(i), final=True) for i in ids]
+
+    def _run(self, delete=True):
+        from the_warroom.tasks import check_all_league_rounds
+        return check_all_league_rounds(delete=delete)
+
+    def _report(self):
+        args, kwargs = self.send_rich_discord_message_task_mock.call_args
+        return kwargs['title'], {f['name']: f['value'] for f in kwargs['fields']}
+
+    # ── tests ──
+
+    def test_a_game_rdl_404s_is_deleted(self):
+        self._games(self.lh04, 1, 2, 3)
+        self.listed['27'] = ['1', '2']
+        self.details['3'] = 404
+        self._run(delete=True)
+        self.assertFalse(Game.objects.filter(league_id='3').exists())
+        self.assertEqual(Game.objects.filter(round=self.lh04).count(), 2)
+        title, fields = self._report()
+        self.assertEqual(title, 'RDL Game Sync')
+        self.assertIn('LH04: Deleted', fields)
+
+    def test_a_game_rdl_still_has_in_this_round_is_kept(self):
+        self._games(self.lh04, 1, 2, 3)
+        self.listed.update({'27': ['1', '2'], '28': ['9']})
+        self.details['3'] = {'id': 3, 'tournament': '27'}
+        results = self._run(delete=True)
+        self.assertTrue(Game.objects.filter(league_id='3', round=self.lh04).exists())
+        self.assertNotIn('LH04', results)
+        self.send_rich_discord_message_task_mock.assert_not_called()
+
+    def test_a_game_rdl_has_under_another_round_is_moved(self):
+        g1, _g2, g3 = self._games(self.lh04, 1, 2, 3)
+        Effort.objects.create(game=g3, seat=1)
+        self.listed['27'] = ['1', '2']
+        self.listed['28'] = ['3']
+        self.details['3'] = {'id': 3, 'tournament': '28'}
+        self._run(delete=True)
+        g3.refresh_from_db()
+        self.assertEqual(g3.round, self.lh05)
+        self.assertEqual(g3.efforts.count(), 1)
+        self.assertIn('LH04: Moved to LH05', self._report()[1])
+
+    def test_an_unmapped_tournament_id_is_resolved_like_the_import(self):
+        _g1, g2 = self._games(self.lh04, 1, 2)
+        self.listed['27'] = ['1']
+        self.details['2'] = {'id': 2, 'tournament': '99', 'date_closed': '2026-11-20T10:00:00Z'}
+        with mock.patch('the_warroom.tasks.resolve_league_round', return_value=self.lh05) as resolve:
+            self._run(delete=True)
+        resolve.assert_called_once()
+        g2.refresh_from_db()
+        self.assertEqual(g2.round, self.lh05)
+
+    def test_an_unresolvable_tournament_id_leaves_the_game(self):
+        from the_warroom.services.root_league_api import UnresolvedLeagueTournament
+        _g1, g2 = self._games(self.lh04, 1, 2)
+        self.listed['27'] = ['1']
+        self.details['2'] = {'id': 2, 'tournament': '99', 'date_closed': '2026-11-20T10:00:00Z'}
+        with mock.patch('the_warroom.tasks.resolve_league_round',
+                        side_effect=UnresolvedLeagueTournament('99')):
+            self._run(delete=True)
+        g2.refresh_from_db()
+        self.assertEqual(g2.round, self.lh04)
+        self.assertIn('LH04: Not checked (API error)', self._report()[1])
+
+    def test_a_failed_lookup_leaves_the_game(self):
+        self._games(self.lh04, 1, 2, 3)
+        self.listed['27'] = ['1']
+        self.details['2'] = 500
+        self.details['3'] = Exception
+        self._run(delete=True)
+        self.assertEqual(Game.objects.filter(round=self.lh04).count(), 3)
+        self.assertEqual(self._report()[1]['LH04: Not checked (API error)'], '• 2\n• 3')
+
+    def test_nothing_is_deleted_when_a_listed_game_cant_be_looked_up(self):
+        self._games(self.lh04, 1, 2, 3)
+        self.listed['27'] = ['1', '2']
+        self.details = {'1': 404, '2': 404, '3': 404}     # every lookup 404s
+        self._run(delete=True)
+        self.assertEqual(Game.objects.filter(round=self.lh04).count(), 3)
+
+    def test_a_mapped_round_is_listed_by_its_id(self):
+        self._games(self.lh04, 1)
+        self.listed['27'] = ['1']
+        self.listed['28'] = ['5']
+        self._run(delete=True)
+        lists = [params for url, params in self.calls if params]
+        self.assertIn({'tournament': '27', 'limit': 200}, lists)
+        self.assertFalse(any('tournament__name' in p for p in lists))
+
+    def test_an_unmapped_round_is_listed_by_its_name(self):
+        legacy = Round.objects.create(name='A08', tournament=self.tournament, round_number=1)
+        self._games(legacy, 1)
+        self.listed.update({'27': ['9'], '28': ['8'], 'A08': ['1']})
+        self._run(delete=True)
+        self.assertIn({'tournament__name': 'A08', 'limit': 200}, [p for _u, p in self.calls if p])
+
+    def test_one_rounds_list_failing_doesnt_stop_the_others(self):
+        self._games(self.lh04, 1)
+        self._games(self.lh05, 5, 6)
+        self.listed['28'] = ['5']                          # 27 answers 400
+        self.details['6'] = 404
+        results = self._run(delete=True)
+        self.assertIn('error', results['LH04'])
+        self.assertFalse(Game.objects.filter(league_id='6').exists())
+        self.assertTrue(Game.objects.filter(league_id='1').exists())
+
+    def test_a_numeric_round_is_skipped(self):
+        numeric = Round.objects.create(name='26', stage=self.stage, tournament=self.tournament, round_number=3)
+        self._games(numeric, 1)
+        self.listed.update({'27': ['9'], '28': ['8']})
+        self._run(delete=True)
+        self.assertTrue(Game.objects.filter(league_id='1').exists())
+        self.assertFalse(any(p and '26' in p.values() for _u, p in self.calls))
+
+    def test_deleting_over_half_a_round_is_refused(self):
+        self._games(self.lh04, 1, 2, 3)
+        self.listed['27'] = ['1']
+        self.details.update({'2': 404, '3': 404})
+        self._run(delete=True)
+        self.assertEqual(Game.objects.filter(round=self.lh04).count(), 3)
+        self.send_discord_message_task_mock.assert_called_once()
+        self.assertIn('LH04: Refused (>50%)', self._report()[1])
+
+    def test_a_dry_run_writes_nothing(self):
+        g1, g2, g3, _g4, _g5 = self._games(self.lh04, 1, 2, 3, 4, 5)
+        self.listed['27'] = ['4', '5']
+        self.details.update({'1': 404, '2': {'id': 2, 'tournament': '28'},
+                             '3': {'id': 3, 'tournament': '99'}})
+        with mock.patch('the_warroom.tasks.resolve_league_round') as resolve:
+            self._run(delete=False)
+        resolve.assert_not_called()
+        self.assertEqual(Game.objects.filter(round=self.lh04).count(), 5)
+        title, fields = self._report()
+        self.assertEqual(title, 'RDL Game Sync (dry run)')
+        self.assertEqual(fields['LH04: Would delete'], '• 1')
+        self.assertEqual(fields['LH04: Would move to LH05'], '• 2')
+        self.assertEqual(fields['LH04: Would re-check (tournament id 99)'], '• 3')
+
+    def test_a_deletion_is_found_when_the_counts_match(self):
+        self._games(self.lh04, 1, 2, 3)
+        self.listed['27'] = ['1', '2', '4']                # 3 deleted, 4 not imported yet
+        self.details['3'] = 404
+        self._run(delete=True)
+        self.assertFalse(Game.objects.filter(league_id='3').exists())

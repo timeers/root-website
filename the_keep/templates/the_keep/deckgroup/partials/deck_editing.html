@@ -1,174 +1,47 @@
-{% extends 'the_keep/base.html' %}
-{% load i18n static %}
-
-{% block content %}
-
-<div class='mb-2 d-flex justify-content-between'>
-
-  <a href="{% url 'select-deckgroups' post_slug=post.slug language_code=language_code %}" class="content-box d-flex align-items-center clickable-segment text-center">
-    <div class='d-flex align-items-center me-1'>
-      <i class="bi bi-chevron-left"></i> 
-      </div>
-      <div class='d-flex mx-auto'>
-        All Decks
-      </div>
-  </a>
-
-{% if deckgroup.id %}
-<a href='{{ deckgroup.get_absolute_url }}' class='btn btn-sm btn-primary'>Done</a>
-{% endif %}
-</div>
-
-
-  <div class="card p-3 mb-3">
-    <h2 class='root-title'>
-      {% if is_create %}
-        {{ post.title }} - {{piece.name}}
-      {% else %}
-        {{ post.title }} - {{deckgroup.name}}
-      {% endif %}
-    </h2>
-
-  </div>
-
-{% comment %} {% include "the_keep/deckgroup/partials/deck_details.html" %} {% endcomment %}
-
-<!-- ================= Deck Form ================= -->
-
-<form method="post" enctype="multipart/form-data" class="mb-4">
-  {% csrf_token %}
-
-  <div class="card p-3 mb-3">
-    <h5 class='root-title'>{% trans "Deck" %}</h5>
-
-    <div class="row">
-      <div class="col-md-6">
-        {{ form.name.label_tag }}
-        {{ form.name }}
-      </div>
-    </div>
-
-    <div class="mt-3">
-        {% comment %} <img src="{{ deckgroup.back_image.url }}" {% endcomment %}
-      {{ form.back_image.label_tag }}
-      {% if preview_image %}
-      <div class='mb-2'>
-        <img src="{{preview_image.url}}"
-              class="img-fluid rounded"
-              style="max-width: 100px; height: auto;">
-        <p class='text-muted small'>Upload a new image below, or this will be used</p>
-      </div>
-      {% elif deckgroup.back_image %}
-      <div class='mb-2'>
-
-        <img src="{{deckgroup.back_image.url}}"
-              class="img-fluid rounded"
-              style="max-width: 100px; height: auto; max-height: 200px; object-fit: contain;"
-              >
-      </div>
-      {% endif %}
-      {{ form.back_image }}
-      <div class="form-text">
-        {% if not deckgroup.back_image %}
-        <strong>Card back image required.</strong><br>
-        {% endif %}
-        This image is separate from the component image to support
-        language-specific card backs.<br>
-        If the artwork changes, please update <strong>both images</strong>.
-      </div>
-    </div>
-
-    <div class="mt-3" id="card-count-container">
-        <label>{% trans "Card Count" %}</label>
-        <p class="form-control-plaintext">
-        <strong id="actual-card-count">{% if deckgroup.id %}{{ deckgroup.card_count }}{% else %}{{stated_card_count}}{% endif %}</strong> {% trans "cards" %}
-        </p>
-    </div>
-
-
-    {% if is_create %}
-    <button type="submit" class="btn btn-success mt-3">{% trans "Create Deck" %}</button>
-    {% else %}
-    <button type="submit" id="deck-save-btn" class="btn btn-secondary mt-3" disabled>
-      <i class="bi bi-check-square me-1"></i>{% trans "Saved" %}
-    </button>
-    {% endif %}
-  </div>
-</form>
-
-{% if not is_create %}
-<script>
-(function() {
-    const saveBtn = document.getElementById('deck-save-btn');
-    if (!saveBtn) return;
-
-    const nameInput = document.getElementById('{{ form.name.id_for_label }}');
-    const imageInput = document.getElementById('{{ form.back_image.id_for_label }}');
-
-    const initialName = nameInput ? nameInput.value : null;
-
-    function checkDirty() {
-        const nameDirty = nameInput && nameInput.value !== initialName;
-        const imageDirty = imageInput && imageInput.files && imageInput.files.length > 0;
-        const dirty = nameDirty || imageDirty;
-
-        if (dirty) {
-            saveBtn.disabled = false;
-            saveBtn.classList.replace('btn-secondary', 'btn-primary');
-            saveBtn.innerHTML = '{% trans "Save Changes" %}';
-        } else {
-            saveBtn.disabled = true;
-            saveBtn.classList.replace('btn-primary', 'btn-secondary');
-            saveBtn.innerHTML = '<i class="bi bi-check-square me-1"></i>{% trans "Saved" %}';
-        }
-    }
-
-    if (nameInput) {
-        nameInput.addEventListener('input', checkDirty);
-        nameInput.addEventListener('change', checkDirty);
-    }
-    if (imageInput) {
-        imageInput.addEventListener('change', checkDirty);
-    }
-})();
-</script>
-{% endif %}
-
-<!-- ================= Cards Section ================= -->
-
-{% if not is_create %}
-  <div class="card p-3 mb-3">
-    <div class="d-flex justify-content-between align-items-center mb-2">
-      <h5 class='root-title'>{% trans "Cards" %}</h5>
-
-    </div>
-
-    <div id="card-list" class="row">
-        {% for card in cards %}
-            {% include "the_keep/deckgroup/partials/card_row.html" %}
-        {% empty %}
-            <p class="text-muted ms-3">{% trans "No cards yet." %}</p>
-        {% endfor %}
-    </div>
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <button
-        class="btn btn-sm btn-primary"
-        id="add-card-btn"
-        data-deckgroup-id="{{ deckgroup.id }}">
-        + {% trans "Add Card" %}
-        </button>
-        {% if user.profile.tester and not deckgroup.source_fingerprint %}
-        <form method="post" action="{% url 'card-builder-new' deckgroup.id %}" class="m-0">
+{% load i18n static card_builder_tags %}
+{% comment %}
+A Keep deck page's editing tools (deckgroup/detail.html, editors only): the Edit
+Deck modal (posts to edit-deckgroup), the Add, Edit and Delete Card modals and
+their script, drag to reorder, and the Card Builder chooser for testers.
+{% endcomment %}
+<!-- Edit Deck Modal -->
+<div class="modal fade" id="editDeckModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{% url 'edit-deckgroup' post_slug=post.slug language_code=language_code deckgroup_slug=deckgroup.slug %}" enctype="multipart/form-data">
         {% csrf_token %}
-        <button type="submit" class="btn btn-sm btn-outline-primary" title="Make a card in the Card Builder (beta)">
-            <i class="bi bi-postcard me-1"></i>{% trans "New card in builder" %}
-        </button>
-        </form>
-        {% endif %}
+        <div class="modal-header">
+          <h5 class="modal-title">{% trans "Edit Deck" %}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label" for="edit-deck-name">{% trans "Name" %}</label>
+            <input type="text" name="name" id="edit-deck-name" class="form-control" maxlength="255" required
+                   value="{{ deckgroup.name }}">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="edit-deck-back-input">{% trans "Card Back Image" %}</label>
+            <div class="mb-2">
+              <img id="edit-deck-back-preview" src="{% if deckgroup.back_image %}{{ deckgroup.back_image.url }}{% endif %}"
+                   alt="{% trans 'Card back' %}" class="img-fluid rounded"
+                   style="max-width: 140px; max-height: 200px; object-fit: contain;{% if not deckgroup.back_image %} display: none;{% endif %}">
+            </div>
+            <input type="file" name="back_image" id="edit-deck-back-input" accept="image/*" class="form-control">
+            <div class="form-text">
+              This image is separate from the component image to support language-specific card backs.<br>
+              If the artwork changes, please update <strong>both images</strong>.
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{% trans "Cancel" %}</button>
+          <button type="submit" class="btn btn-success">{% trans "Save Changes" %}</button>
+        </div>
+      </form>
     </div>
   </div>
-{% endif %}
-
+</div>
 
 <!-- Delete Card Modal -->
 <div class="modal fade" id="deleteCardModal" tabindex="-1" role="dialog">
@@ -219,11 +92,6 @@
         <input type="file" id="edit-card-image" class="form-control" accept="image/*">
         </div>
 
-        {% if user.profile.tester %}
-        <a id="edit-card-builder" href="#" class="btn btn-sm btn-outline-primary mb-2 d-none">
-          <i class="bi bi-postcard me-1"></i>Open in the Card Builder <span class="badge text-bg-warning ms-1">Beta</span>
-        </a>
-        {% endif %}
 
 
         <div class="mb-2">
@@ -306,81 +174,17 @@
   </div>
 </div>
 
-
-<!-- Edit Deck Modal -->
-<div class="modal fade" id="editDeckModal" tabindex="-1">
-  <div class="modal-dialog">
-    <div class="modal-content">
-
-
-    <form method="post" enctype="multipart/form-data" class="mb-4">
-      {% csrf_token %}
-
-
-      <div class="modal-header">
-        <h5>Edit Deck</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-
-      <div class="modal-body">
-        <input type="hidden" id="edit-card-id">
-
-        <div class="mb-2">
-          <label>Name</label>
-          {{ form.name }}
-        </div>
-
-        <div class="mb-2">
-          <label>Image</label>
-
-          <img
-              id="edit-deck-image-preview"
-              src=""
-              class="img-fluid mb-2"
-              style="max-height: 200px; display: none;">
-
-          {{ form.back_image.label_tag }}
-          {{ form.back_image }}
-        </div>
-
-
-        <div class="mt-3 card-count-container">
-            <p class="form-control-plaintext">
-            <strong id="actual-card-count">{% if deckgroup.id %}{{ deckgroup.card_count }}{% else %}{{stated_card_count}}{% endif %}</strong> {% trans "cards" %}
-            </p>
-        </div>
-
-
-
-      <div class="modal-footer">
-        <button type="submit" class="btn btn-success mt-3">
-          {% if is_create %}
-            {% trans "Create Deck" %}
-          {% else %}
-            {% trans "Save Changes" %}
-          {% endif %}
-        </button>
-      </div>
-
-
-    </form>
-
-    </div>
-  </div>
-</div>
-
-
+{% if user.profile.tester and not deckgroup.source_fingerprint %}
+<!-- Card Builder chooser (beta) -->
+{% card_chooser %}
+{% endif %}
 
 <!-- Sortable -->
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script> 
 <script>
 
-// Update count display
-{% if is_create %}
-let cardCount = 0;
-{% else %}
-let cardCount = {{ deckgroup.cards.count }};
-{% endif %}
+// Update count display (the header's #actual-card-count)
+let cardCount = {{ cards|length }};
 function updateCardCount() {
 const countDisplay = document.getElementById('actual-card-count');
 if (countDisplay) {
@@ -388,7 +192,6 @@ if (countDisplay) {
 }
 }
 
-{% if not is_create %}
 // Reorder cards
 {% if allow_reorganization %}
   document.addEventListener("DOMContentLoaded", () => {
@@ -401,7 +204,7 @@ if (countDisplay) {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-CSRFToken": "{{ csrf_token }}"
+            "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value
           },
           body: JSON.stringify({ order })
         });
@@ -463,11 +266,21 @@ document.getElementById("confirm-delete-card").addEventListener("click", functio
     });
 });
 
+// Testers choose how a card is made: Simple (these modals) or a Card Builder
+// template (card_format_picker.js). The list carries the new-card URL.
+const chooserUrl = document.getElementById("card-list")?.dataset.cardChooser;
+
 // Open Edit Card Modal
 document.addEventListener("click", function (e) {
   if (!e.target.matches(".edit-card-btn")) return;
-
   const btn = e.target;
+  if (!chooserUrl || !window.CardChooser || !btn.dataset.builderStart) return openEditModal(btn);
+  // A card built in the Card Builder is edited there; others choose.
+  if (btn.dataset.builderFormat) { window.location.href = btn.dataset.builderUrl; return; }
+  CardChooser.open({ simple: () => openEditModal(btn), action: btn.dataset.builderStart });
+});
+
+function openEditModal(btn) {
   const cardId = btn.dataset.cardId;
   const name = btn.dataset.cardName || "";
   const imageUrl = btn.dataset.cardImage || "";
@@ -497,15 +310,8 @@ document.addEventListener("click", function (e) {
     cb.checked = tags.includes(cb.value);
   });
 
-  // Testers get a link to build this card's front in the Card Builder.
-  const builder = document.getElementById("edit-card-builder");
-  if (builder) {
-    builder.href = btn.dataset.builderUrl || "#";
-    builder.classList.toggle("d-none", !btn.dataset.builderUrl);
-  }
-
-  new bootstrap.Modal(document.getElementById("editCardModal")).show();
-});
+  bootstrap.Modal.getOrCreateInstance(document.getElementById("editCardModal")).show();
+}
 
 
 // Save Edit Card Changes
@@ -563,6 +369,11 @@ document.getElementById("save-card-changes").addEventListener("click", function(
 
 // Open Add Card Modal (clear validation state)
 document.getElementById("add-card-btn").addEventListener("click", function() {
+  if (chooserUrl && window.CardChooser) CardChooser.open({ simple: openAddModal, action: chooserUrl });
+  else openAddModal();
+});
+
+function openAddModal() {
   // Clear the form
   document.getElementById("add-card-name").value = "";
   document.getElementById("add-card-image").value = "";
@@ -577,8 +388,8 @@ document.getElementById("add-card-btn").addEventListener("click", function() {
     cb.checked = false;
   });
   
-  new bootstrap.Modal(document.getElementById("addCardModal")).show();
-});
+  bootstrap.Modal.getOrCreateInstance(document.getElementById("addCardModal")).show();
+}
 
 // Save New Card (validation before submit)
 document.getElementById("save-new-card").addEventListener("click", function() {
@@ -636,20 +447,7 @@ document.getElementById("save-new-card").addEventListener("click", function() {
     document.getElementById("card-list").insertAdjacentHTML('beforeend', html);
 
     cardCount++;
-
-    const cardCountContainer = document.getElementById('card-count-container');
-    const statedCardInput = cardCountContainer.querySelector('[id*="stated_card_count"]');
-
-    if (statedCardInput) {
-      cardCountContainer.innerHTML = `
-        <label>Card Count</label>
-        <p class="form-control-plaintext">
-          <strong id="actual-card-count">${cardCount}</strong> cards
-        </p>
-      `;
-    } else {
-      updateCardCount();
-    }
+    updateCardCount();
 
     document.activeElement.blur();
     bootstrap.Modal.getInstance(document.getElementById("addCardModal")).hide();
@@ -687,24 +485,6 @@ document.getElementById("add-card-image").addEventListener("change", function(e)
 });
 
 
-// Preview image for Add Card Modal
-document.getElementById("add-card-image").addEventListener("change", function(e) {
-  const file = e.target.files[0];
-  const preview = document.getElementById("add-card-image-preview");
-  
-  if (file) {
-    const reader = new FileReader();
-    reader.onload = function(e) {
-      preview.src = e.target.result;
-      preview.style.display = "block";
-    };
-    reader.readAsDataURL(file);
-  } else {
-    preview.src = "";
-    preview.style.display = "none";
-  }
-});
-
 // Preview image for Edit Card Modal
 document.getElementById("edit-card-image").addEventListener("change", function(e) {
   const file = e.target.files[0];
@@ -732,9 +512,18 @@ document.getElementById("edit-card-image").addEventListener("change", function(e
   }
 });
 
-{% endif %}
+
+
+// Preview a new card back in the Edit Deck modal
+document.getElementById("edit-deck-back-input").addEventListener("change", function() {
+  const file = this.files[0];
+  const preview = document.getElementById("edit-deck-back-preview");
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => { preview.src = e.target.result; preview.style.display = "block"; };
+  reader.readAsDataURL(file);
+});
 
 </script>
 
 
-{% endblock %}

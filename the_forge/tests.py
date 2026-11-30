@@ -2216,7 +2216,10 @@ class ForgedMapPathsTests(TestCase):
     def test_the_builder_page_has_the_paths_step(self):
         html = self.client.get(reverse('forge-map-create')).content.decode()
         for marker in ('id="mb-path-mode"', 'id="mb-draw-kind"', 'id="mb-pop-kind"', 'id="mb-remove-art"',
-                       '"paths_step": true', 'background: #808080'):
+                       '"paths_step": true', 'background: #808080',
+                       # The shared upload box: its red × clears the art (builder_ui.css).
+                       'bu-upload-clear', 'without art, your map is printed on a grey background',
+                       'the_keep/builder_ui.css'):
             self.assertIn(marker, html)
         draft = self._create()
         html = self.client.get(reverse('forge-map-builder', args=[draft.pk])).content.decode()
@@ -2579,17 +2582,111 @@ class ForgeCardBuilderTests(_ForgeCardBuilderBase):
         self.assertEqual(self._save(cb.default_design(title='No')).status_code, 403)
         self.assertEqual(self._upload().status_code, 403)
 
+    def test_deck_page_chooser_is_for_testers(self):
+        page = reverse('forge-deckgroup-detail', args=[self.group.pk])
+        entry_points = ('id="cb-chooser"', 'data-cb-simple',
+                        f'data-card-chooser="{reverse("forge-card-builder-new", args=[self.group.pk])}"',
+                        f'data-builder-start="{reverse("forge-card-builder-start", args=[self.card.pk])}"',
+                        reverse('forge-card-builder', args=[self.card.pk]))
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertContains(response, entry)
+        self.assertContains(response, 'data-builder-format=""')
+        self.assertNotContains(response, 'id="edit-card-builder"')
+        Profile.objects.filter(pk=self.designer.pk).update(tester=False)
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertNotContains(response, entry)
+
+    def test_first_saved_card_stops_the_step_cards(self):
+        self.client.post(reverse('forge-card-builder-start', args=[self.card.pk]), {'format': 'custom'})
+        self.assertTrue(self.client.get(self.url).context['config']['show_intros'])
+        self.assertEqual(self._save(cb.default_design('custom', title='Fox')).status_code, 200)
+        self.assertTrue(Profile.objects.get(pk=self.designer.pk).card_builder_onboard)
+        self.assertFalse(self.client.get(self.url).context['config']['show_intros'])
+
+    def test_deck_page_cards_zoom_and_header(self):
+        response = self.client.get(reverse('forge-deckgroup-detail', args=[self.group.pk]))
+        self.assertEqual(response.status_code, 200)
+        # Every card opens the zoom, even for an editor (its buttons don't).
+        self.assertContains(response, 'class="card p-3 text-center h-100 card-hover"')
+        self.assertContains(response, 'id="cardDetailModal"')
+        self.assertNotContains(response, 'id="copy-card-link-icon"')   # a draft has no public link
+        self.assertContains(response, 'deck-header-name">Ambush</h1>')
+        self.assertContains(response, 'id="edit-deck-btn"')
+
     def test_new_card_opens_in_the_builder(self):
-        response = self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
+        response = self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]), {'format': 'deck'})
         card = self.group.cards.exclude(pk=self.card.pk).get()
-        self.assertRedirects(response, reverse('forge-card-builder', args=[card.pk]), fetch_redirect_response=False)
+        builder = reverse('forge-card-builder', args=[card.pk])
+        self.assertRedirects(response, builder + '?new=1', fetch_redirect_response=False)
+        self.assertContains(self.client.get(builder + '?new=1'), '<span id="cb-page-title">New Card</span>')
+        self.assertContains(self.client.get(builder), '<span id="cb-page-title">Edit Card</span>')
         self.assertTrue(card.front_image)
+        self.assertEqual(card.design['format'], 'deck')
+        self.assertEqual((card.name, card.design['deck']['title']), ('', ''))
+
+    def test_new_card_needs_a_ready_format(self):
+        for data in ({}, {'format': 'nope'}, {'format': 'leader'}):
+            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]), data)
+        self.assertEqual(self.group.cards.count(), 1)
 
     def test_new_card_while_busy_makes_nothing(self):
         from .render_guard import RenderBusy
         with mock.patch('the_forge.card_views.render_slot', side_effect=RenderBusy):
-            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]))
+            self.client.post(reverse('forge-card-builder-new', args=[self.group.pk]), {'format': 'deck'})
         self.assertEqual(self.group.cards.count(), 1)
+
+    def test_start_gives_a_hand_made_card_a_format(self):
+        start = reverse('forge-card-builder-start', args=[self.card.pk])
+        self.assertContains(self.client.get(self.url), f'action="{start}"')   # the chooser, not the builder
+        front = self.card.front_image.name
+        self.assertRedirects(self.client.post(start, {'format': 'custom'}), self.url, fetch_redirect_response=False)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'custom')
+        self.assertEqual(self.card.front_image.name, front)
+        config = self.client.get(self.url).context['config']
+        self.assertEqual(config['done_url'],
+                         reverse('forge-deckgroup-detail', args=[self.group.pk]) + f'#card-{self.card.pk}')
+        Profile.objects.filter(pk=self.designer.pk).update(tester=False)
+        self.assertEqual(self.client.post(start, {'format': 'deck'}).status_code, 403)
+
+    def test_faction_custom_icons_are_offered_kept_and_drawn(self):
+        from .models import CustomInlineImage
+        from the_keep.services import card_builder as cbuild
+        # The icon is the faction's own: no FactionSheet needed.
+        self.assertFalse(FactionSheet.objects.filter(faction=self.forged).exists())
+        CustomInlineImage.objects.create(faction=self.forged, slot=0, name='Lantern',
+                                         image=_image_upload(40, 20, 'lantern.png'))
+        self.client.post(reverse('forge-card-builder-start', args=[self.card.pk]), {'format': 'deck'})
+        # The builder offers the faction's icons first, by name, with their shapes.
+        deck = self.client.get(self.url).context['config']['deck']
+        self.assertEqual(deck['inline_keywords'][0], 'custom_image_0')
+        self.assertEqual((deck['inline_icons']['custom_image_0']['label'], deck['inline_icons']['custom_image_0']['aspect']),
+                         ('Lantern', 2.0))
+        self.assertIn('custom_image_0', deck['inline_icon_urls'])
+        # Saved text keeps it, and the front is drawn with it.
+        design = cbuild.default_design('deck', title='Glow')
+        design['deck']['text'] = 'Light <img data-forge-image="custom_image_0"> it.'
+        self.assertEqual(self._save(design).status_code, 200)
+        self.card.refresh_from_db()
+        self.assertIn('data-forge-image="custom_image_0"', self.card.design['deck']['text'])
+        with cbuild.card_icons(self.card):
+            self.assertEqual(cbuild.design_fingerprint(self.card.design, {}), self.card.design_fingerprint)
+        # Another faction's card can't use them: the icon is dropped.
+        other = ForgedFaction.objects.create(designer=self.designer, faction_name='Other')
+        group = ForgedDeckGroup.objects.create(piece=Piece.objects.create(faction=other, type='C', quantity=1, name='X'), name='X')
+        stranger = ForgedCard.objects.create(group=group, name='S', design=design)
+        self.assertNotIn('custom_image_0', cbuild.cleaned_design(stranger)['deck']['text'])
+        # The Keep's synced copy (its post published from this faction) keeps it, in step.
+        forged = ForgedFaction.objects.get(pk=self.forged.pk)
+        entry = build_deck_plan(forged, build_piece_plan(forged))[0]
+        keep_card = apply_deck_entry(entry, self.keep, self.keep_piece).cards.get()
+        self.assertIn('custom_image_0', cbuild.cleaned_design(keep_card)['deck']['text'])
+        with cbuild.card_icons(keep_card):
+            self.assertEqual(cbuild.design_fingerprint(keep_card.design, {}), keep_card.design_fingerprint)
 
     def test_sync_copies_the_design_and_its_images(self):
         key = self._built_card()
@@ -2640,7 +2737,7 @@ class CardSheetVectorTests(_ForgeCardBuilderBase):
         card = ForgedCard.objects.create(group=self.group, name='x', front_image=_png('d.png'))
         self.card, self.url = card, reverse('forge-card-builder', args=[card.pk])
         design = cb.default_design('deck', title=title)
-        design['deck']['craft']['cost'] = ['mouse']
+        design['deck']['cost'] = ['mouse']
         self.assertEqual(self._save(design).status_code, 200)
         return card
 
@@ -2696,3 +2793,105 @@ class CardSheetVectorTests(_ForgeCardBuilderBase):
         self.card.refresh_from_db()
         self.assertNotEqual(self.card.front_image.name, fresh)
         self.assertNotEqual(self.card.design_fingerprint, 'stale')
+
+
+@override_settings(MEDIA_ROOT=_TTS_MEDIA)
+class FactionCustomIconTests(_ForgeCardBuilderBase):
+    """A faction's own inline icons (CustomInlineImage) belong to the faction,
+    moved there from its FactionSheet by move_custom_inline_images."""
+
+    def setUp(self):
+        super().setUp()
+        self.sheet = FactionSheet.objects.create(faction=self.forged)
+
+    def _icon(self, slot=0, name='Lantern', card_icon=False, **link):
+        from .models import CustomInlineImage
+        link = link or {'faction': self.forged}
+        return CustomInlineImage.objects.create(slot=slot, name=name, card_icon=card_icon,
+                                                image=_image_upload(20, 20, f'{name}.png'), **link)
+
+    def _move(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command('move_custom_inline_images', *args, stdout=out)
+        return out.getvalue()
+
+    def test_the_command_moves_sheet_icons_to_their_faction(self):
+        old = self._icon(sheet=self.sheet)          # its old home only
+        done = self._icon(slot=1, name='Done')      # already the faction's
+        self.assertIn('1 icon(s) would move', self._move('--dry-run'))
+        old.refresh_from_db()
+        self.assertIsNone(old.faction_id)
+        self.assertIn('1 icon(s) moved', self._move())
+        old.refresh_from_db()
+        self.assertEqual(old.faction_id, self.forged.pk)
+        self.assertIn('0 icon(s) moved', self._move())   # safe to run again
+        done.refresh_from_db()
+        self.assertEqual(done.faction_id, self.forged.pk)
+
+    def test_the_command_leaves_an_icon_whose_slot_is_taken(self):
+        self._icon(slot=0, name='Kept')
+        clash = self._icon(slot=0, name='Clash', sheet=self.sheet)
+        self.assertIn('Left on its sheet: "Clash"', self._move())
+        clash.refresh_from_db()
+        self.assertIsNone(clash.faction_id)
+
+    def test_icons_not_yet_moved_still_count(self):
+        from .inline_images import faction_custom_images, faction_inline_images
+        old = self._icon(sheet=self.sheet)
+        self.assertEqual(list(faction_custom_images(self.forged)), [old])
+        self.assertIn('custom_image_0', faction_inline_images(self.forged))
+        self._move()
+        self.assertEqual(list(faction_custom_images(self.forged)), [old])   # once, not twice
+
+    def test_the_board_editor_adds_icons_to_the_faction(self):
+        response = self.client.post(reverse('forge-custom-inline-image-add', args=[self.sheet.pk]),
+                                    {'name': 'Gem', 'image': _image_upload(20, 20, 'gem.png')})
+        self.assertEqual(response.status_code, 200, response.content)
+        from .models import CustomInlineImage
+        ci = CustomInlineImage.objects.get(name='Gem')
+        self.assertEqual((ci.faction_id, ci.sheet_id), (self.forged.pk, None))
+        data = self.client.get(reverse('forge-sheet-inline-images-json', args=[self.sheet.pk])).json()
+        self.assertEqual(data['labels'], {'custom_image_0': 'Gem'})
+        self.assertEqual(data['keywords'][0], 'custom_image_0')
+        # Editing it works without a sheet link (the old check went through it).
+        response = self.client.post(reverse('forge-custom-inline-image-edit', args=[ci.pk]), {'name': 'Jewel'})
+        self.assertEqual(response.status_code, 200, response.content)
+        ci.refresh_from_db()
+        self.assertEqual(ci.name, 'Jewel')
+
+    def test_the_limit_counts_the_factions_icons(self):
+        from .limits import MAX_CUSTOM_INLINE_IMAGES
+        for n in range(MAX_CUSTOM_INLINE_IMAGES):
+            self._icon(slot=n, name=f'i{n}')
+        response = self.client.post(reverse('forge-custom-inline-image-add', args=[self.sheet.pk]),
+                                    {'name': 'One more', 'image': _image_upload(20, 20, 'more.png')})
+        self.assertEqual(response.status_code, 400)
+
+    def test_card_cost_choices_and_the_sheet_pdf_use_the_factions_icons(self):
+        from .models import PhaseStep
+        self._icon(card_icon=True)
+        step = PhaseStep.objects.create(sheet=self.sheet, phase='birdsong', number=1,
+                                        action_type=PhaseStep.ActionType.CARD)
+        self.assertIn(('card_custom_image_0', 'Lantern'), step.allowed_cost_choices())
+        path = pdf_engine._inline_image_path('custom_image_0', sheet=self.sheet)
+        self.assertTrue(path and path.endswith('.png'))
+
+    def test_deleting_the_sheet_keeps_the_factions_icons(self):
+        icon = self._icon(sheet=self.sheet)
+        self._move()
+        self.sheet.delete()
+        icon.refresh_from_db()
+        self.assertEqual((icon.faction_id, icon.sheet_id), (self.forged.pk, None))
+
+    def test_a_clone_has_the_icons_once_on_the_new_faction(self):
+        self._icon(sheet=self.sheet)
+        self._move()
+        self._icon(slot=1, name='New')
+        copy = clone_forged_faction(ForgedFaction.objects.get(pk=self.forged.pk))
+        from .models import CustomInlineImage
+        icons = CustomInlineImage.objects.filter(faction=copy).order_by('slot')
+        self.assertEqual([(i.slot, i.name) for i in icons], [(0, 'Lantern'), (1, 'New')])
+        self.assertEqual(icons[0].sheet_id, copy.faction_sheet.pk)   # its old sheet link follows the copy
+        self.assertEqual(CustomInlineImage.objects.filter(faction=self.forged).count(), 2)

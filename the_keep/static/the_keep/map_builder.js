@@ -463,7 +463,7 @@
   // The end under a point: a path's middle handle first, then a clearing's circle.
   function anchorAt(p) {
     const m = middleAt(p);
-    return m >= 0 ? { p: m } : clearingAt(p);
+    return m >= 0 ? { p: m } : clearingEndAt(p);
   }
 
   // The path whose middle handle is under a point (-1: none).
@@ -479,8 +479,8 @@
     return best;
   }
 
-  // The clearing under a point, as an end.
-  function clearingAt(p) {
+  // The clearing under a point, as a path's end ({ c: i }), or null.
+  function clearingEndAt(p) {
     const slack = touchPress ? touchReach() : 0;
     const cs = circles();
     for (let i = 0; i < cs.length; i++) if (dist(p, cs[i]) <= cs[i][2]) return { c: i };
@@ -1683,7 +1683,7 @@
         return;
       }
       // A press on a clearing starts a new path from it.
-      const from = clearingAt(p);
+      const from = clearingEndAt(p);
       if (from) {
         // A new path: the one selected before isn't any more.
         selected = null;
@@ -2616,9 +2616,9 @@
     artStep.classList.toggle('d-none', step !== STEP_UPLOAD || !!config.readonly);
     // The art is there but the name isn't: show what's left.
     nameInput.classList.toggle('mb-missing', hasArt() && !hasName());
-    uploadButton.classList.toggle('mb-has-art', hasArt());
+    uploadButton.classList.toggle('is-art', hasArt());
     if (removeArtButton) removeArtButton.classList.toggle('d-none', !config.image);
-    const title = uploadButton.querySelector('.mb-upload-title');
+    const title = uploadButton.querySelector('.bu-upload-title');
     title.textContent = hasArt() ? title.dataset.replace : title.dataset.upload;
   }
 
@@ -2824,13 +2824,13 @@
     board.addEventListener('dragover', (evt) => {
       if (step !== STEP_UPLOAD || !evt.dataTransfer.types.includes('Files')) return;
       evt.preventDefault();
-      uploadButton.classList.add('mb-drop');
+      uploadButton.classList.add('is-drop');
     });
     board.addEventListener('dragleave', (evt) => {
-      if (!board.contains(evt.relatedTarget)) uploadButton.classList.remove('mb-drop');
+      if (!board.contains(evt.relatedTarget)) uploadButton.classList.remove('is-drop');
     });
     board.addEventListener('drop', (evt) => {
-      uploadButton.classList.remove('mb-drop');
+      uploadButton.classList.remove('is-drop');
       if (step !== STEP_UPLOAD) return;
       evt.preventDefault();
       pickArt(evt.dataTransfer.files[0]);
@@ -2950,6 +2950,15 @@
     return card.classList.contains('show');
   }
 
+
+  // The step card's box centred on el (the builder), not the window: the
+  // page's content column sits off the window's middle. Kept on screen.
+  function centreCardOn(cardEl, el) {
+    const box = cardEl.firstElementChild, r = el.getBoundingClientRect();
+    const room = Math.max(0, (window.innerWidth - box.offsetWidth) / 2 - 16);
+    const dx = (r.left + r.width / 2) - window.innerWidth / 2;
+    cardEl.style.setProperty('--bu-dx', `${Math.max(-room, Math.min(room, dx))}px`);
+  }
   function openCard() {
     const s = STEPS[step];
     document.getElementById('mb-card-heading').textContent = s.heading;
@@ -2969,6 +2978,7 @@
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (touch && step !== STEP_REVIEW && step !== STEP_UPLOAD) hint.append(' Pinch with two fingers to zoom in.');
     cardReturn = document.activeElement;
+    centreCardOn(card, document.querySelector('.mb-builder'));
     card.classList.add('show');
     card.setAttribute('aria-hidden', 'false');
     cardOk.focus({ preventScroll: true });

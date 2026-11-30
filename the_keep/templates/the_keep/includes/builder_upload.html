@@ -1,0 +1,26 @@
+{% load i18n %}
+{% comment %}
+The art upload box shared by the Map Builder and the Card Builder
+(builder_ui.css): a dashed area to click or drop an image on, and a red × in
+its top-right corner that clears the art. The builder's script shows the ×
+(removing d-none) once there is art, and marks the box .is-art / .is-drop.
+  id             the box's id
+  clear_id       the ×'s id
+  wrap_class     extra classes for the wrapper (e.g. mb-art-drop, bu-upload-compact)
+  title          the box's title (data-upload / data-replace swap it to "Replace …")
+  note           the first line under the title
+  optional_note  a second line, e.g. "Optional: without art, your card is printed on a grey background."
+{% endcomment %}
+<div class="bu-upload-wrap {{ wrap_class }}">
+    <button type="button" id="{{ id }}" class="bu-upload">
+        <span class="bu-upload-icon"><i class="bi bi-cloud-arrow-up"></i></span>
+        <span class="bu-upload-title" data-upload="{{ title }}"
+              data-replace="{{ replace_title }}">{{ title }}</span>
+        {% if note %}<span class="bu-upload-note">{{ note }}</span>{% endif %}
+        {% if optional_note %}<span class="bu-upload-note">{{ optional_note }}</span>{% endif %}
+    </button>
+    <button type="button" id="{{ clear_id }}" class="bu-x bu-upload-clear d-none"
+            title="{% trans 'Remove art' %}" aria-label="{% trans 'Remove art' %}">
+        {% include 'the_keep/includes/builder_x.html' %}
+    </button>
+</div>

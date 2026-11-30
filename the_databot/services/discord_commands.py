@@ -824,6 +824,8 @@ def lfg_command_for_roles(roles):
 # Adding a beta test for another command is exactly one entry here -- no
 # dispatcher changes, no new model field, no new COMMAND_HANDLERS wiring (the
 # dispatcher strips BETA_SUFFIX generically; see discord_interactions()).
+# Each key also needs a BETA_FEATURES entry (the_gatehouse/beta_features.py),
+# removed when the command goes public.
 BETA_COMMAND_VARIANTS = {
     "schedule": lambda guild: parent_command_for_guild(
         SCHEDULE_COMMAND_NAME, set(guild.enabled_commands or ()) & {"schedule_poll"}),

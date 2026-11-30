@@ -1,0 +1,31 @@
+{% load static %}
+{% comment %}
+The Card Builder's "what kind of card?" chooser ({% card_chooser %} in
+card_builder_tags.py). A modal on the deck pages, opened by
+card_format_picker.js; drawn in the page when `action` is given.
+{% endcomment %}
+<link rel="stylesheet" href="{% static 'the_keep/card_format_picker.css' %}">
+{% if action %}
+<div class="cb-chooser-panel card p-3 mx-auto">
+  <h5 class="root-title mb-1">What kind of card is this?</h5>
+  <p class="text-muted small mb-3">Pick a Card Builder template. A card keeps its template once it's built.</p>
+  {% include 'the_keep/includes/card_format_options.html' with simple=False %}
+  {% if back_url %}<a href="{{ back_url }}" class="btn btn-outline-secondary mt-3">Cancel</a>{% endif %}
+</div>
+{% else %}
+<div class="modal fade" id="cb-chooser" tabindex="-1" aria-labelledby="cb-chooser-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title root-title" id="cb-chooser-title">What kind of card?</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        {% include 'the_keep/includes/card_format_options.html' with simple=True %}
+        <p class="text-muted small mb-0 mt-3"><span class="badge text-bg-warning me-1">Beta</span>A card keeps its Card Builder template once it's built.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="{% static 'the_keep/card_format_picker.js' %}"></script>
+{% endif %}

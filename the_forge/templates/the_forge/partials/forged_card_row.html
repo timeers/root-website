@@ -1,6 +1,6 @@
 {% load static custom_filters %}
 <div class="col-md-4 col-lg-3 mb-3" id="card-{{ card.id }}">
-  <div class="card p-3 text-center h-100{% if not is_edit %} card-hover{% endif %}"
+  <div class="card p-3 text-center h-100 card-hover"
        data-card-id="{{ card.id }}"
        data-card-name="{{ card.name|default:'' }}"
        data-card-text="{{ card.text|default:'' }}"
@@ -44,7 +44,9 @@
                 data-card-text="{{ card.text|default:'' }}"
                 data-card-image="{% if card.front_image %}{{ card.front_image.url }}{% endif %}"
                 data-card-tags='{{ card.tags|json_encode|default:"[]" }}'
-                {% if user.profile.tester %}data-builder-url="{% url 'forge-card-builder' card.id %}"{% endif %}>
+                {% if user.profile.tester %}data-builder-url="{% url 'forge-card-builder' card.id %}"
+                data-builder-start="{% url 'forge-card-builder-start' card.id %}"
+                data-builder-format="{{ card.design.format|default:'' }}"{% endif %}>
           Edit
         </button>
         <button type="button"

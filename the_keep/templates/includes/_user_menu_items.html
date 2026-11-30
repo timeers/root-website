@@ -105,6 +105,9 @@
 {% if user.profile.admin %}
     <li><a class="dropdown-item" href="{% url 'admin-dashboard' %}"><i class="bi bi-shield-lock-fill me-1"></i> {% trans 'Admin Dashboard' %}</a></li>
 {% endif %}
+{% if user.profile.tester %}
+    <li><a class="dropdown-item" href="{% url 'beta-features' %}"><i class="bi bi-cone-striped me-1"></i> {% trans 'Beta Features' %} <span class="badge text-bg-warning ms-1">{% trans 'Beta' %}</span></a></li>
+{% endif %}
 
 <li><a class="dropdown-item" href="{% url 'user-settings' %}"><i class="bi bi-gear-wide-connected me-1"></i> {% trans 'Settings' %}</a></li>
 <li><a class="dropdown-item" href="{% url 'account_logout' %}"><i class="bi bi-door-open me-1"></i> {% trans 'Sign Out' %}</a></li>

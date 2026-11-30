@@ -1989,6 +1989,8 @@ def player_required_class_based_view(view_class):
     return view_class
 
 def tester_required(view_func):
+    """A tester (agreement or not). A beta feature's views also go on the
+    Beta Features page: add them to BETA_FEATURES (the_gatehouse/beta_features.py)."""
     @login_required  # Ensure the user is authenticated
     @wraps(view_func)  # Preserve the original function's metadata
     def wrapper(request, *args, **kwargs):
@@ -1996,6 +1998,7 @@ def tester_required(view_func):
             return view_func(request, *args, **kwargs) 
         else:
             raise PermissionDenied()  # 403 Forbidden
+    wrapper.beta_gated = True   # found by BetaRegistryTests
     return wrapper
 
 def tester_required_class_based_view(view_class):
@@ -2005,7 +2008,9 @@ def tester_required_class_based_view(view_class):
 
 def tester_onboard_required(view_func):
     """A tester who has accepted the beta tester agreement. A tester who
-    hasn't is sent to it (and back here after); anyone else is refused."""
+    hasn't is sent to it (and back here after); anyone else is refused.
+    A beta feature's views also go on the Beta Features page: add them to
+    BETA_FEATURES (the_gatehouse/beta_features.py)."""
     @player_onboard_required
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
@@ -2017,6 +2022,7 @@ def tester_onboard_required(view_func):
             next_url = request.GET.get('next', request.path)
             return redirect(f'{reverse("onboard-user", args=["tester"])}?next={next_url}')
         return view_func(request, *args, **kwargs)
+    wrapper.beta_gated = True   # found by BetaRegistryTests
     return wrapper
 
 def tester_onboard_required_class_based_view(view_class):
@@ -3357,6 +3363,21 @@ def _databot_invite_url():
         "&response_type=code"
         f"&redirect_uri={quote(redirect_uri, safe='')}"
     ) if discord_id and site_url else None
+
+
+@tester_onboard_required
+def beta_features(request):
+    """/beta/: the features in beta (BETA_FEATURES), for testers who have
+    accepted the tester agreement."""
+    from the_gatehouse.beta_features import AREAS, resolve_beta_features
+
+    features = resolve_beta_features()
+    used = {f['area'] for f in features}
+    return render(request, 'the_gatehouse/beta_features.html', {
+        'title': 'Beta Features',
+        'features': features,
+        'areas': [{'key': k, **v} for k, v in AREAS.items() if k in used],
+    })
 
 
 def databot_info(request):

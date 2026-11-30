@@ -1,0 +1,14 @@
+{% load i18n %}
+{% comment %}
+The card introducing a builder's step (builder_ui.css .bu-step-card), shared by
+the Map Builder and the Card Builder. Ids: "<prefix>-step-card",
+"<prefix>-card-heading", "<prefix>-card-hint", "<prefix>-card-ok"; the
+builder's script fills and opens it.
+{% endcomment %}
+<div id="{{ prefix }}-step-card" class="bu-step-card" aria-hidden="true">
+    <div class="bu-step-card-box" role="dialog" aria-modal="true" aria-labelledby="{{ prefix }}-card-heading">
+        <h3 id="{{ prefix }}-card-heading"></h3>
+        <p id="{{ prefix }}-card-hint"></p>
+        <button type="button" class="btn btn-primary px-4" id="{{ prefix }}-card-ok">{% trans 'Ok' %}</button>
+    </div>
+</div>

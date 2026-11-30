@@ -1534,5 +1534,9 @@
     consumeSingleLinePending: consumeSingleLinePending,
     clearSingleLinePending: clearSingleLinePending,
     hasSingleLinePending: hasSingleLinePending,
+    // Storage HTML <-> a multi-line contenteditable's HTML, for editors built
+    // elsewhere (the Card Builder's on-card text, card_text_editor.js).
+    htmlToEditorHtml: htmlToEditorHtml,
+    serialize: serialize,
   };
 })();

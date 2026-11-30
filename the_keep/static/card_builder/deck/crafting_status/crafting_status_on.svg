@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="106.91432mm"
+   height="101.85288mm"
+   viewBox="0 0 106.91432 101.85288"
+   version="1.1"
+   id="svg1374"
+   sodipodi:docname="add_crafting_status.svg"
+   inkscape:version="1.2.2 (b0a84865, 2022-12-01)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview10973"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     showgrid="false"
+     inkscape:zoom="0.23617727"
+     inkscape:cx="-203.23717"
+     inkscape:cy="-264.63174"
+     inkscape:window-width="1309"
+     inkscape:window-height="677"
+     inkscape:window-x="0"
+     inkscape:window-y="25"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="svg1374" />
+  <defs
+     id="defs1371">
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipPath1080">
+      <path
+         d="m 148.4,233.867 h 30.182 v 15.582 H 148.4 Z"
+         id="path1078" />
+    </clipPath>
+    <filter
+       inkscape:label="Opacity"
+       style="color-interpolation-filters:sRGB;"
+       id="filter11852"
+       x="0"
+       y="0"
+       width="1"
+       height="1">
+      <feColorMatrix
+         values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 5 -1 "
+         result="colormatrix"
+         id="feColorMatrix11848" />
+      <feComposite
+         in2="colormatrix"
+         operator="arithmetic"
+         k2="0.507788"
+         result="composite"
+         id="feComposite11850" />
+    </filter>
+  </defs>
+  <g
+     id="layer1"
+     transform="translate(-50.366991,-97.573561)">
+    <g
+       id="g1070"
+       transform="matrix(7.0555554,0,0,-7.0555554,155.31881,136.78797)"
+       style="display:inline">
+      <path
+         d="m 0,0 -7.325,5.265 -7.271,-5.34 2.831,-8.565 9.021,0.047 z"
+         style="fill:none;stroke:#231f20;stroke-width:0.474;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:10;stroke-dasharray:none;stroke-opacity:1"
+         id="path1072" />
+    </g>
+  </g>
+  <path
+     d="m 51.944108,78.125454 4.673561,4e-6 V 57.102472 h 21.022985 l -3e-6,-4.673559 H 56.617669 l -10e-7,-21.022983 -4.673558,-1e-6 V 52.428913 H 30.921125 v 4.67356 l 21.022985,-1e-6 z"
+     fill-rule="evenodd"
+     id="path11092-7"
+     style="display:inline;stroke-width:2.27128" />
+</svg>

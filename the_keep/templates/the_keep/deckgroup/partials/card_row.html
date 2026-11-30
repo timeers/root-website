@@ -1,16 +1,16 @@
 {% load custom_filters static %}
 <div class="col-md-4 col-lg-3 mb-3" id="card-{{ card.id }}">
-    {% comment %} <div class="card p-3 text-center h-100"> {% endcomment %}
-
-    <div class="card p-3 text-center h-100{% if not is_edit %} card-hover{% endif %}" 
-        {% if not is_edit %}
+    {% comment %}
+    Clicking the card zooms it (includes/card_zoom_modal.html); editors also get
+    its Edit and Delete buttons (deckgroup/partials/deck_editing.html).
+    {% endcomment %}
+    <div class="card p-3 text-center h-100 card-hover"
         data-card-id="{{ card.id }}"
         data-card-name="{{ card.name|default:'' }}"
         data-card-text="{{ card.text|default:'' }}"
         data-card-image="{% if card.front_image %}{{ card.front_image.url }}{% endif %}"
         data-card-tags='{{ card.tags|json_encode|default:"[]" }}'
-        data-card-faqs='{% if card.faqs.all %}[{% for faq in card.faqs.all %}{"q":"{{ faq.question|escapejs }}","a":"{{ faq.answer|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}]{% else %}[]{% endif %}'
-        {% endif %}>
+        data-card-faqs='{% if card.faqs.all %}[{% for faq in card.faqs.all %}{"q":"{{ faq.question|escapejs }}","a":"{{ faq.answer|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}]{% else %}[]{% endif %}'>
 
 
     <!-- Tags (always reserve space) -->
@@ -45,13 +45,8 @@
 
 
     
-    <!-- Edit/Delete Buttons (if in edit mode) -->
-    {% if is_edit %}
-    {% if card.text %}
-        <div class='text-center'>
-            {{ card.text }}
-        </div>
-    {% endif %}
+    <!-- Edit/Delete Buttons (editors) -->
+    {% if can_edit %}
     <div class="d-flex justify-content-center mt-auto">
         <button type="button"
                 class="btn btn-secondary btn-sm edit-card-btn me-2"
@@ -59,7 +54,9 @@
                 data-card-name="{{ card.name|default:'' }}"
                 data-card-image="{% if card.front_image %}{{ card.front_image.url }}{% endif %}"
                 data-card-tags='{{ card.tags|json_encode|default:"[]" }}'
-                {% if user.profile.tester and not card.group.source_fingerprint %}data-builder-url="{% url 'card-builder' card.id %}"{% endif %}>
+                {% if user.profile.tester and not card.group.source_fingerprint %}data-builder-url="{% url 'card-builder' card.id %}"
+                data-builder-start="{% url 'card-builder-start' card.id %}"
+                data-builder-format="{{ card.design.format|default:'' }}"{% endif %}>
         Edit
         </button>
         <button type="button"

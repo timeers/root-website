@@ -220,7 +220,7 @@ def format_forge_text(value):
 @register.simple_tag
 def forge_text(value, sheet=None):
     """Sanitize forge rich-text HTML, resolving custom_image_N tokens
-    against `sheet.custom_inline_images` when a sheet is supplied."""
+    against the sheet's faction's own icons when a sheet is supplied."""
     if not value:
         return ""
     parser = _ForgeHtmlSanitizer(sheet=sheet)

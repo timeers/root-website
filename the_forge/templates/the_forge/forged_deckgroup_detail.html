@@ -1,5 +1,5 @@
 {% extends 'the_keep/base.html' %}
-{% load static %}
+{% load static card_builder_tags %}
 
 {% block content %}
 
@@ -7,52 +7,15 @@
   <a href="{% url 'forge-faction-detail' pk=faction.pk %}" class="btn btn-sm btn-secondary">
     <i class="bi bi-chevron-left"></i> Back to Faction
   </a>
-  {% if can_edit %}
-    <button type="button" class="btn btn-sm btn-warning" data-bs-toggle="modal" data-bs-target="#editDeckModal">
-      Edit Deck
-    </button>
-  {% endif %}
 </div>
 
-<div class="card p-3 mb-3">
-  <h2 class="root-title m-0">{{ group.name|default:piece.name }}</h2>
-  <p class="text-muted small mb-0">
-    {{ faction.faction_name }}
-  </p>
-</div>
-
-<div class="card p-3 mb-3">
-  <div class="d-flex gap-3 align-items-center">
-    <div>
-      {% if group.back_image %}
-        <img src="{{ group.back_image.url }}"
-             class="img-fluid rounded"
-             style="max-width: 110px; max-height: 160px; object-fit: contain;"
-             alt="Card back">
-      {% else %}
-        <div class="text-muted small">No card back image.</div>
-      {% endif %}
-    </div>
-    <div>
-      <div class="small text-muted text-uppercase">Cards</div>
-      <div class="fs-4"><span id="actual-card-count">{{ group.card_count }}</span></div>
-    </div>
-  </div>
-</div>
+{% include 'the_keep/includes/deck_header.html' with name=group.name|default:piece.name subtitle=faction.faction_name back_image=group.back_image count=group.card_count can_edit=can_edit %}
 
 <div class="card p-3 mb-3">
   <div class="d-flex justify-content-between align-items-center mb-2">
     <h5 class="root-title m-0">Cards</h5>
     {% if can_edit %}
       <div class="d-flex gap-2">
-        {% if user.profile.tester %}
-        <form method="post" action="{% url 'forge-card-builder-new' group.id %}" class="m-0">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-outline-primary" title="Make a card in the Card Builder (beta)">
-            <i class="bi bi-postcard me-1"></i>New card in builder
-          </button>
-        </form>
-        {% endif %}
         <button type="button" class="btn btn-sm btn-primary" id="add-card-btn"
                 data-deckgroup-id="{{ group.id }}">
           + Add Card
@@ -61,7 +24,7 @@
     {% endif %}
   </div>
 
-  <div id="card-list" class="row">
+  <div id="card-list" class="row"{% if can_edit and user.profile.tester %} data-card-chooser="{% url 'forge-card-builder-new' group.id %}"{% endif %}>
     {% for card in cards %}
       {% include 'the_forge/partials/forged_card_row.html' with card=card is_edit=can_edit %}
     {% empty %}
@@ -69,6 +32,8 @@
     {% endfor %}
   </div>
 </div>
+
+{% include 'the_keep/includes/card_zoom_modal.html' %}
 
 {% if can_edit %}
 <!-- Delete Card Modal -->
@@ -118,12 +83,6 @@
                style="max-height: 200px; display: none;">
           <input type="file" id="edit-card-image" class="form-control" accept="image/*">
         </div>
-
-        {% if user.profile.tester %}
-        <a id="edit-card-builder" href="#" class="btn btn-sm btn-outline-primary mb-2 d-none">
-          <i class="bi bi-postcard me-1"></i>Open in the Card Builder <span class="badge text-bg-warning ms-1">Beta</span>
-        </a>
-        {% endif %}
 
         <div class="mb-2">
           <label>Tags</label><br>
@@ -193,6 +152,11 @@
     </div>
   </div>
 </div>
+
+{% if user.profile.tester %}
+<!-- Card Builder chooser (beta) -->
+{% card_chooser %}
+{% endif %}
 
 <!-- Edit Deck Modal -->
 <div class="modal fade" id="editDeckModal" tabindex="-1">
@@ -307,10 +271,21 @@
     });
   });
 
+  // Testers choose how a card is made: Simple (these modals) or a Card Builder
+  // template (card_format_picker.js). The list carries the new-card URL.
+  const chooserUrl = document.getElementById('card-list')?.dataset.cardChooser;
+
   // ---- Edit card ----
   document.addEventListener('click', function(e) {
     const btn = e.target.closest('.forged-edit-card-btn');
     if (!btn) return;
+    if (!chooserUrl || !window.CardChooser || !btn.dataset.builderStart) return openEditModal(btn);
+    // A card built in the Card Builder is edited there; others choose.
+    if (btn.dataset.builderFormat) { window.location.href = btn.dataset.builderUrl; return; }
+    CardChooser.open({ simple: () => openEditModal(btn), action: btn.dataset.builderStart });
+  });
+
+  function openEditModal(btn) {
     const cardId = btn.dataset.cardId;
     const name = btn.dataset.cardName || '';
     const text = btn.dataset.cardText || '';
@@ -334,14 +309,8 @@
     document.querySelectorAll('.edit-card-tag').forEach(cb => {
       cb.checked = tags.includes(cb.value);
     });
-    // Testers get a link to build this card's front in the Card Builder.
-    const builder = document.getElementById('edit-card-builder');
-    if (builder) {
-      builder.href = btn.dataset.builderUrl || '#';
-      builder.classList.toggle('d-none', !btn.dataset.builderUrl);
-    }
-    new bootstrap.Modal(document.getElementById('editCardModal')).show();
-  });
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('editCardModal')).show();
+  }
 
   document.getElementById('save-card-changes').addEventListener('click', function() {
     const saveBtn = this;
@@ -388,6 +357,11 @@
 
   // ---- Add card ----
   document.getElementById('add-card-btn').addEventListener('click', function() {
+    if (chooserUrl && window.CardChooser) CardChooser.open({ simple: openAddModal, action: chooserUrl });
+    else openAddModal();
+  });
+
+  function openAddModal() {
     document.getElementById('add-card-name').value = '';
     document.getElementById('add-card-text').value = '';
     document.getElementById('add-card-image').value = '';
@@ -397,8 +371,8 @@
     document.getElementById('add-card-image').classList.remove('is-invalid');
     document.getElementById('add-card-image-error').style.display = 'none';
     document.querySelectorAll('.add-card-tag').forEach(cb => { cb.checked = false; });
-    new bootstrap.Modal(document.getElementById('addCardModal')).show();
-  });
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('addCardModal')).show();
+  }
 
   document.getElementById('save-new-card').addEventListener('click', function() {
     const saveBtn = this;

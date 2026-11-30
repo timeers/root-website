@@ -192,4 +192,5 @@ urlpatterns = [
     path('forge/card/<int:pk>/build/image/remove/', card_views.card_builder_image_remove,
          name='forge-card-builder-image-remove'),
     path('forge/deck/<int:group_pk>/build-card/', card_views.card_builder_new, name='forge-card-builder-new'),
+    path('forge/card/<int:pk>/build/start/', card_views.card_builder_start, name='forge-card-builder-start'),
 ]

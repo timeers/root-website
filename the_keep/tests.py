@@ -3215,6 +3215,14 @@ def _card_png(name='a.png', size=(4, 4), color=(120, 90, 60), fmt='PNG', exif=No
 class CardBuilderDesignTests(TestCase):
     """The design JSON's cleaning, geometry and fingerprint (no database)."""
 
+    def test_ready_formats_and_their_steps(self):
+        self.assertEqual([f['key'] for f in cb.ready_formats()], ['custom', 'deck'])
+        self.assertTrue(all(f['hint'] and f['icon'] for f in cb.ready_formats()))
+        for f in cb.ready_formats():
+            self.assertEqual(f['steps'], ['layout', 'text', 'review'])
+        self.assertEqual(cb.ready_format('deck'), 'deck')
+        self.assertIsNone(cb.ready_format('vagabond'))
+
     def test_clean_clamps_and_drops_what_it_cant_use(self):
         raw = cb.default_design(title='Fox')
         art, title = raw['elements']
@@ -3240,13 +3248,11 @@ class CardBuilderDesignTests(TestCase):
         self.assertTrue(cb.clean_design(too_many, set())[1])
 
     def test_colour_presets_add_the_theme_colour(self):
-        base = [('#ffffff', 'White'), ('#808080', 'Grey'), ('#000000', 'Black')]
-        bg = cb.BACKGROUND_SWATCHES
-        self.assertEqual([(s['color'], s['label']) for s in cb.swatches(bg)], base)
-        self.assertEqual(cb.swatches(bg, '#5F788A')[-1], {'color': '#5f788a', 'label': 'Theme colour'})
-        self.assertEqual(len(cb.swatches(bg, '#FFFFFF')), 3)   # already a preset
-        self.assertEqual(len(cb.swatches(bg, 'not a colour')), 3)
-        self.assertEqual([s['color'] for s in cb.swatches(cb.TITLE_SWATCHES, '#5F788A')], ['#000000', '#5f788a'])
+        title = cb.TITLE_SWATCHES
+        self.assertEqual([(s['color'], s['label']) for s in cb.swatches(title)], [('#000000', 'Black')])
+        self.assertEqual(cb.swatches(title, '#5F788A')[-1], {'color': '#5f788a', 'label': 'Theme colour'})
+        self.assertEqual(len(cb.swatches(title, '#000000')), 1)   # already a preset
+        self.assertEqual(len(cb.swatches(title, 'not a colour')), 1)
 
     def test_cover_rect_covers_the_box_and_slides_on_one_axis(self):
         self.assertEqual(cb.cover_rect((10, 20, 100, 50), 400, 400), (10, -5, 100, 100))
@@ -3256,12 +3262,13 @@ class CardBuilderDesignTests(TestCase):
         # Wider: left/right only.
         self.assertEqual(cb.cover_rect((0, 0, 50, 50), 200, 100, offset=1), (-50, 0, 100, 50))
 
-    def test_background_offset_is_cleaned(self):
+    def test_background_is_grey_and_centred(self):
+        # No colour or position to choose: the art (centred) or the grey.
         raw = cb.default_design()
-        raw['background']['offset'] = 4
-        self.assertEqual(cb.clean_design(raw, set())[0]['background']['offset'], 1)
-        del raw['background']['offset']
-        self.assertEqual(cb.clean_design(raw, set())[0]['background']['offset'], 0.5)
+        raw['background'].update(color='#ff0000', offset=0.9)
+        background = cb.clean_design(raw, set())[0]['background']
+        self.assertEqual((background['color'], background['offset']), (cb.DEFAULT_BACKGROUND, 0.5))
+        self.assertEqual(cb.DEFAULT_BACKGROUND, '#808080')
 
     def test_art_keeps_its_shape(self):
         art = {'x': 0.1, 'y': 0.2, 'w': 0.5}
@@ -3281,6 +3288,20 @@ class CardBuilderDesignTests(TestCase):
         long_size = cb.fitted_size('A Very Long Card Title That Will Not Fit At All', 'Luminari', 16, width)
         self.assertLess(long_size, 16)
         self.assertGreaterEqual(long_size, cb.SIZE_MIN)
+
+    def test_layout_settings_are_part_of_the_fingerprint(self):
+        # Changing a layout setting redraws the cards it affects, no version bump needed.
+        from unittest import mock
+        from the_keep.services import card_deck
+        deck = cb.default_design('deck', title='Fox')
+        custom = cb.default_design('custom', title='Fox')
+        before = cb.design_fingerprint(deck, {}), cb.design_fingerprint(custom, {})
+        with mock.patch.object(card_deck, 'SIDE_COST_ORDER', [[0], [1, 0], [0, 1, 2], [0, 1, 2, 3]]):
+            self.assertNotEqual(cb.design_fingerprint(deck, {}), before[0])
+            self.assertEqual(cb.design_fingerprint(custom, {}), before[1])   # Deck settings only touch Deck cards
+        with mock.patch.object(cb, 'TITLE_MARGIN', cb.TITLE_MARGIN + 0.01):
+            self.assertNotEqual(cb.design_fingerprint(custom, {}), before[1])
+        self.assertEqual((cb.design_fingerprint(deck, {}), cb.design_fingerprint(custom, {})), before)
 
     def test_fingerprint_follows_image_content_not_paths(self):
         design = cb.default_design(title='Fox')
@@ -3332,13 +3353,17 @@ class KeepCardBuilderTests(TestCase):
                                 HTTP_ACCEPT='application/json')
 
     def test_page_carries_the_design_config(self):
+        self.client.post(reverse('card-builder-start', args=[self.card.pk]), {'format': 'custom'})
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['config']['design']['elements'][1]['text'], 'Old')
-        self.assertEqual(response.context['config']['swatches']['background'][-1]['color'], '#123456')
+        self.assertContains(response, '<span id="cb-page-title">Old</span>')
+        self.assertNotIn('background', response.context['config']['swatches'])
+        self.assertTrue(response.context['config']['show_intros'])
         self.assertEqual(response.context['config']['swatches']['title'][-1]['color'], '#123456')
         self.assertContains(response, 'data-font="Baskerville-Bold"')
         self.assertContains(response, 'card-builder-config')
+        self.assertEqual(response.context['config']['done_url'], self.card.get_absolute_url())
 
     def test_testers_only(self):
         Profile.objects.filter(user=self.user).update(tester=False)
@@ -3348,6 +3373,13 @@ class KeepCardBuilderTests(TestCase):
         self.assertRedirects(self.client.get(self.url),
                              reverse('onboard-user', args=['tester']) + '?next=' + self.url,
                              fetch_redirect_response=False)
+
+    def test_first_saved_card_stops_the_step_cards(self):
+        self.client.post(reverse('card-builder-start', args=[self.card.pk]), {'format': 'deck'})
+        self.assertTrue(self.client.get(self.url).context['config']['show_intros'])
+        self.assertEqual(self._save(cb.default_design('deck', title='Fox')).status_code, 200)
+        self.assertTrue(Profile.objects.get(user=self.user).card_builder_onboard)
+        self.assertFalse(self.client.get(self.url).context['config']['show_intros'])
 
     def test_save_renders_the_front_and_names_the_card(self):
         old_path = self.card.front_image.path
@@ -3381,6 +3413,7 @@ class KeepCardBuilderTests(TestCase):
         self.assertTrue(image.image.name.endswith('.webp'))
 
     def test_a_slot_holds_one_image_kept_with_the_card(self):
+        self.client.post(reverse('card-builder-start', args=[self.card.pk]), {'format': 'custom'})
         first = self._upload(slot='background').json()['image']['key']
         first_path = self.card.design_images.get(key=first).image.path
         for _ in range(cb.MAX_DESIGN_IMAGES + 1):   # replacing never piles up
@@ -3407,18 +3440,47 @@ class KeepCardBuilderTests(TestCase):
         self.assertFalse(self.card.design_images.exists())
         self.assertFalse(os.path.exists(path))
 
-    def test_deck_save_syncs_name_and_tags_and_reward_slots(self):
+    def test_deck_save_syncs_name_and_tags_and_image_slots(self):
         design = cb.default_design('deck', title='Sword')
         design['deck'].update(suit='rabbit')
         self.assertEqual(self._save(design).status_code, 200)
         self.card.refresh_from_db()
         self.assertEqual((self.card.name, self.card.tags), ('Sword', ['Rabbit']))
-        response = self._upload(slot='reward-2')
+        # An upload carries the page's design: the slot is set on it and it's committed.
+        design['deck']['title'] = 'Shield'
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png('r.png', (40, 20)), 'slot': 'reward',
+                                     'design': json.dumps(design)}, HTTP_ACCEPT='application/json')
         self.assertEqual(response.status_code, 200, response.content)
         key = response.json()['image']['key']
         self.card.refresh_from_db()
-        self.assertEqual(self.card.design['deck']['craft']['rewards'][-1], {'kind': 'image', 'image': key})
-        self.assertTrue(self.card.design_images.filter(key=key).exists())   # referenced: not pruned
+        self.assertEqual(self.card.name, 'Shield')
+        self.assertEqual(self.card.design['deck']['rewards'], [{'kind': 'image', 'image': key}])
+        # A second reward goes first (drawn on the left, by the builder's add button).
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png('r2.png', (40, 20)), 'slot': 'reward',
+                                     'design': json.dumps(self.card.design)}, HTTP_ACCEPT='application/json')
+        key2 = response.json()['image']['key']
+        self.card.refresh_from_db()
+        self.assertEqual([r['image'] for r in self.card.design['deck']['rewards']], [key2, key])
+        self.card.design['deck']['rewards'] = [{'kind': 'image', 'image': key}]   # back to one, for the suit below
+        # The custom suit's image: sets the suit to custom; its tags drop the suit.
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png('s.png', (30, 30)), 'slot': 'suit',
+                                     'design': json.dumps(self.card.design)}, HTTP_ACCEPT='application/json')
+        suit_key = response.json()['image']['key']
+        self.card.refresh_from_db()
+        self.assertEqual((self.card.design['deck']['suit'], self.card.design['deck']['custom']['image']),
+                         ('custom', suit_key))
+        self.assertEqual(self.card.tags, [])
+        self.assertEqual(set(self.card.design_images.values_list('key', flat=True)), {key, suit_key})
+
+    def test_a_bad_design_with_an_upload_stores_nothing(self):
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png(), 'slot': 'art', 'design': '{not json'},
+                                    HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.card.design_images.exists())
 
     def test_unknown_slots_are_refused(self):
         self.assertEqual(self._upload(slot='nowhere').status_code, 400)
@@ -3454,11 +3516,71 @@ class KeepCardBuilderTests(TestCase):
         self.assertEqual(self._upload().status_code, 403)
 
     def test_new_card_opens_in_the_builder_with_a_front(self):
-        response = self.client.post(reverse('card-builder-new', args=[self.group.pk]))
-        card = self.group.cards.exclude(pk=self.card.pk).get()
-        self.assertRedirects(response, reverse('card-builder', args=[card.pk]), fetch_redirect_response=False)
-        self.assertTrue(card.front_image)
-        self.assertTrue(card.design_fingerprint)
+        for fmt in ('deck', 'custom'):
+            response = self.client.post(reverse('card-builder-new', args=[self.group.pk]), {'format': fmt})
+            card = self.group.cards.exclude(pk=self.card.pk).get(design__format=fmt)
+            builder = reverse('card-builder', args=[card.pk])
+            self.assertRedirects(response, builder + '?new=1', fetch_redirect_response=False)
+            self.assertTrue(card.front_image)
+            self.assertTrue(card.design_fingerprint)
+            self.assertEqual(card.name, '')                 # no name or title until the user adds one
+            self.assertEqual(cb.card_name(card.design), '')
+            # Unnamed: the page is "New Card" straight after making it, "Edit Card" after.
+            self.assertContains(self.client.get(builder + '?new=1'), '<span id="cb-page-title">New Card</span>')
+            self.assertContains(self.client.get(builder), '<span id="cb-page-title">Edit Card</span>')
+
+    def test_new_card_needs_a_ready_format(self):
+        for data in ({}, {'format': 'nope'}, {'format': 'vagabond'}):
+            self.client.post(reverse('card-builder-new', args=[self.group.pk]), data)
+        self.assertEqual(self.group.cards.count(), 1)
+
+    def test_start_gives_a_hand_made_card_a_format_without_redrawing_it(self):
+        start = reverse('card-builder-start', args=[self.card.pk])
+        front = self.card.front_image.name
+        response = self.client.post(start, {'format': 'deck'})
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'deck')
+        self.assertEqual(self.card.design['deck']['title'], 'Old')
+        self.assertEqual(self.card.front_image.name, front)    # the uploaded front stays until a save
+        self.assertEqual(self.card.design_fingerprint, '')
+        # A card that has a format keeps it.
+        self.client.post(start, {'format': 'custom'})
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'deck')
+
+    def test_start_refuses_formats_that_arent_ready_and_non_testers(self):
+        start = reverse('card-builder-start', args=[self.card.pk])
+        self.client.post(start, {'format': 'vagabond'})
+        self.card.refresh_from_db()
+        self.assertFalse(self.card.design)
+        Profile.objects.filter(user=self.user).update(tester=False)
+        self.assertEqual(self.client.post(start, {'format': 'deck'}).status_code, 403)
+        self.card.refresh_from_db()
+        self.assertFalse(self.card.design)
+
+    def test_a_formatless_card_opens_on_the_chooser(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('config', response.context)
+        self.assertContains(response, f'action="{reverse("card-builder-start", args=[self.card.pk])}"')
+        self.assertContains(response, 'value="deck"')
+        self.assertNotContains(response, 'data-cb-simple')
+        self.assertNotContains(response, 'card_builder.js')
+
+    def test_the_format_is_locked_once_set(self):
+        self.assertEqual(self._save(cb.default_design('deck', title='Fox')).status_code, 200)
+        response = self._save(cb.default_design('custom', title='Fox'))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("format can't change", response.json()['errors'][0])
+        response = self.client.post(reverse('card-builder-image', args=[self.card.pk]),
+                                    {'image': _card_png('art.png', (40, 20)), 'slot': 'background',
+                                     'design': json.dumps(cb.default_design('custom', title='Fox'))},
+                                    HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 400)
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.design['format'], 'deck')
+        self.assertFalse(self.card.design_images.exists())
 
     def test_uploading_a_front_by_hand_lets_the_builder_redraw_it(self):
         self._save(cb.default_design(title='Fox'))
@@ -3469,16 +3591,149 @@ class KeepCardBuilderTests(TestCase):
         self.card.refresh_from_db()
         self.assertEqual(self.card.design_fingerprint, '')
 
-    def test_builder_buttons_are_for_testers(self):
-        context = {'card': self.card, 'is_edit': True, 'user': self.user}
+    def test_deck_page_chooser_is_for_testers(self):
+        from the_gatehouse.models import Language
+        self.group.language = Language.objects.get(code='en')
+        self.group.save()
+        page = self.group.get_absolute_url()
+        entry_points = ('id="cb-chooser"', 'data-cb-simple',
+                        f'data-card-chooser="{reverse("card-builder-new", args=[self.group.pk])}"',
+                        f'data-builder-start="{reverse("card-builder-start", args=[self.card.pk])}"',
+                        reverse('card-builder', args=[self.card.pk]))
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertContains(response, entry)
+        for f in cb.ready_formats():
+            self.assertContains(response, f'value="{f["key"]}"')
+        self.assertNotContains(response, 'value="vagabond"')
+        self.assertNotContains(response, 'id="edit-card-builder"')
+        Profile.objects.filter(user=self.user).update(tester=False)
+        response = self.client.get(page)
+        self.assertEqual(response.status_code, 200)
+        for entry in entry_points:
+            self.assertNotContains(response, entry)
+
+    def test_card_rows_tell_built_cards_apart(self):
+        context = {'card': self.card, 'can_edit': True, 'user': self.user}
         self.user.profile.refresh_from_db()
-        self.assertIn(reverse('card-builder', args=[self.card.pk]),
-                      render_to_string('the_keep/deckgroup/partials/card_row.html', context))
+        row = render_to_string('the_keep/deckgroup/partials/card_row.html', context)
+        self.assertIn(reverse('card-builder', args=[self.card.pk]), row)
+        self.assertIn('data-builder-format=""', row)
+        self.card.design = cb.default_design('deck', title='Old')
+        row = render_to_string('the_keep/deckgroup/partials/card_row.html', context)
+        self.assertIn('data-builder-format="deck"', row)
         Profile.objects.filter(user=self.user).update(tester=False)
         self.user.profile.refresh_from_db()
         self.assertNotIn(reverse('card-builder', args=[self.card.pk]),
                          render_to_string('the_keep/deckgroup/partials/card_row.html', context))
 
+
+@override_settings(MEDIA_ROOT=_CARD_MEDIA, CACHES=_LOCMEM)
+class KeepDeckPageTests(TestCase):
+    """A Keep deck's page: viewing for everyone, and editing (the deck, its
+    cards) for its editors, on the same page."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.contrib.auth.signals import user_logged_in
+        from the_gatehouse.models import Language
+        from the_gatehouse.signals import user_logged_in_handler
+        from the_keep.models import Card, DeckGroup, FAQ, Piece
+        user_logged_in.disconnect(user_logged_in_handler)
+        self.addCleanup(user_logged_in.connect, user_logged_in_handler)
+        self.en = Language.objects.create(code='en', name='English')
+        self.fr = Language.objects.create(code='fr', name='French')
+        self.user = User.objects.create_user('deckeditor')
+        Profile.objects.filter(user=self.user).update(group='D', player_onboard=True)
+        profile = Profile.objects.get(user=self.user)
+        self.post = Faction.objects.create(title='Deck Fox', animal='Fox', designer=profile, component='Faction')
+        self.piece = Piece.objects.create(parent=self.post, name='Ambush', type='C', quantity=2)
+        self.group = DeckGroup.objects.create(post=self.post, piece=self.piece, name='Ambush', language=self.en,
+                                              back_image=_card_png('back.png'))
+        self.card = Card.objects.create(group=self.group, name='Raid', front_image=_card_png('front.png'))
+        FAQ.objects.create(post=self.post, question='Can I?', answer='Yes.', language=self.en).reference_cards.add(self.card)
+        FAQ.objects.create(post=self.post, question='Puis-je?', answer='Oui.', language=self.fr).reference_cards.add(self.card)
+        self.page = self.group.get_absolute_url()
+        self.edit_url = reverse('edit-deckgroup', args=[self.post.slug, 'en', self.group.slug])
+
+    EDIT_CONTROLS = ('id="edit-deck-btn"', 'id="editDeckModal"', 'id="add-card-btn"', 'edit-card-btn',
+                     'delete-card-btn', 'id="addCardModal"')
+
+    def test_editors_edit_on_the_page(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.page)
+        self.assertEqual(response.status_code, 200)
+        for control in self.EDIT_CONTROLS:
+            self.assertContains(response, control)
+        self.assertContains(response, 'card-hover')
+        self.assertContains(response, 'id="cardDetailModal"')
+        self.assertContains(response, 'id="copy-card-link-icon"')
+        self.assertContains(response, 'class="root-title deck-header-name">Ambush</h1>')
+        self.assertNotContains(response, 'id="cb-chooser"')     # testers only
+
+    def test_visitors_only_view(self):
+        for login in (None, 'other'):
+            if login:
+                from django.contrib.auth.models import User
+                other = User.objects.create_user(login)
+                Profile.objects.filter(user=other).update(group='D', player_onboard=True)
+                self.client.force_login(other)
+            response = self.client.get(self.page)
+            self.assertEqual(response.status_code, 200)
+            for control in self.EDIT_CONTROLS:
+                self.assertNotContains(response, control)
+            self.assertContains(response, 'card-hover')
+            self.assertContains(response, 'id="cardDetailModal"')
+
+    def test_edit_deck_saves_and_returns_to_the_page(self):
+        self.client.force_login(self.user)
+        response = self.client.post(self.edit_url, {'name': 'Ambushes', 'back_image': _card_png('new.png')})
+        self.group.refresh_from_db()
+        self.assertRedirects(response, self.page, fetch_redirect_response=False)
+        self.assertEqual(self.group.name, 'Ambushes')
+        self.assertTrue(self.group.back_image.name.endswith('.png') or self.group.back_image)
+        # The back image is optional when editing.
+        self.client.post(self.edit_url, {'name': 'Ambush'})
+        self.group.refresh_from_db()
+        self.assertEqual(self.group.name, 'Ambush')
+        self.assertTrue(self.group.back_image)
+
+    def test_edit_deck_is_for_editors_and_old_links_go_to_the_page(self):
+        self.assertRedirects(self.client.get(self.edit_url), self.page, fetch_redirect_response=False)
+        self.assertEqual(self.client.post(self.edit_url, {'name': 'No'}).status_code, 403)
+        from django.contrib.auth.models import User
+        other = User.objects.create_user('stranger')
+        Profile.objects.filter(user=other).update(group='D', player_onboard=True)
+        self.client.force_login(other)
+        self.assertEqual(self.client.post(self.edit_url, {'name': 'No'}).status_code, 403)
+        self.group.refresh_from_db()
+        self.assertEqual(self.group.name, 'Ambush')
+
+    def test_creating_a_deck_goes_to_its_page(self):
+        from the_keep.models import DeckGroup, Piece
+        self.client.force_login(self.user)
+        add = reverse('add-deckgroup', args=[self.post.slug, 'en', self.piece.pk])
+        self.assertRedirects(self.client.get(add), self.page, fetch_redirect_response=False)   # it exists
+        other = Piece.objects.create(parent=self.post, name='Favor', type='C', quantity=3)
+        add = reverse('add-deckgroup', args=[self.post.slug, 'en', other.pk])
+        self.assertContains(self.client.get(add), 'Create Deck')
+        response = self.client.post(add, {'name': 'Favor', 'back_image': _card_png('b.png')})
+        deck = DeckGroup.objects.get(piece=other)
+        self.assertRedirects(response, deck.get_absolute_url(), fetch_redirect_response=False)
+
+    def test_card_rows_from_add_and_edit_have_their_buttons(self):
+        self.client.force_login(self.user)
+        row = self.client.post(reverse('add-card', args=[self.group.pk]),
+                               {'name': 'New', 'front_image': _card_png('n.png'), 'tags': '[]'})
+        self.assertContains(row, 'edit-card-btn')
+        self.assertContains(row, 'card-hover')
+        row = self.client.post(reverse('edit-card', args=[self.card.pk]), {'name': 'Raid!', 'tags': '[]'})
+        self.assertContains(row, 'edit-card-btn')
+        self.assertContains(row, 'Raid!')
+        # Its FAQs, as on the page: only the deck's language.
+        self.assertContains(row, 'Can I?')
+        self.assertNotContains(row, 'Puis-je?')
 
 from the_keep.services import card_deck as cdeck, card_text as ctext
 
@@ -3513,98 +3768,161 @@ class CardTextTests(TestCase):
 
 
 class CardDeckTests(TestCase):
-    def test_clean_deck_clamps_everything(self):
+    def _deck(self, **fields):
+        design = cb.default_design('deck', title=fields.pop('title', 'Sword'))
+        design['deck'].update(fields)
+        return cb.clean_design(design, fields.pop('keys', set()) | {'abcd1234'})[0]
+
+    def _pieces(self, design, images=None):
+        return {i['k']: i for i in cdeck.display_list(design, images or {}, *cb.card_size())}
+
+    def test_clean_deck_checks_everything(self):
         raw = cb.default_design('deck')
-        raw['deck'] = {'suit': 'otter', 'kind': 'heist', 'bar_color': 'red', 'title': 'x' * 99,
-                       'craft': {'type': 'relic', 'cost': ['mouse', 'bird', 'wild'] * 3,
-                                 'rewards': [{'kind': 'vp', 'value': 40}, {'kind': 'image', 'image': 'nope'},
-                                             {'kind': 'card'}],
-                                 'instruction': 7},
-                       'text': '<div onclick="x">hi</div>'}
+        raw['deck'] = {'suit': 'otter', 'type': 'relic', 'title': 'x' * 99, 'body': 'poem',
+                       'custom': {'image': 'nope', 'color': 'red'},
+                       'cost': ['mouse', 'bird', 'wild'] * 3,
+                       'rewards': [{'kind': 'vp', 'value': 40}, {'kind': 'image', 'image': 'nope'},
+                                   {'kind': 'card'}, {'kind': 'item', 'item': 'tea'}],
+                       'instruction': 7, 'text': '<div onclick="x">hi</div>'}
         deck = cb.clean_design(raw, set())[0]['deck']
-        self.assertEqual((deck['suit'], deck['kind'], deck['craft']['type']), ('fox', 'craftable', 'item'))
-        self.assertEqual(deck['bar_color'], cdeck.suit_color('fox'))
+        self.assertEqual((deck['suit'], deck['type'], deck['body']), ('fox', 'instant', 'effect'))
+        self.assertEqual(deck['custom'], {'image': None, 'color': cdeck.DEFAULT_CUSTOM_COLOR})
         self.assertEqual(len(deck['title']), cdeck.TITLE_MAX)
-        self.assertEqual(deck['craft']['cost'], ['mouse', 'wild', 'mouse', 'wild'])   # no bird, max 4
-        self.assertEqual(deck['craft']['rewards'], [{'kind': 'vp', 'value': cdeck.VP_MAX},
-                                                    {'kind': 'image', 'image': None}])
-        self.assertEqual(deck['craft']['instruction'], cdeck.DEFAULT_INSTRUCTION)
+        self.assertEqual(deck['cost'], ['mouse', 'wild', 'mouse', 'wild'])     # no bird, max 4
+        self.assertEqual(deck['rewards'], [{'kind': 'vp', 'value': cdeck.VP_MAX}, {'kind': 'card'}])
+        self.assertEqual(deck['instruction'], cdeck.DEFAULT_INSTRUCTION)
         self.assertEqual(deck['text'], 'hi')
 
-    def test_names_tags_and_image_references(self):
-        design = cb.default_design('deck', title='Sword')
-        design['deck']['craft']['rewards'] = [{'kind': 'image', 'image': 'abcd1234'}]
-        design = cb.clean_design(design, {'abcd1234'})[0]
-        self.assertEqual((cb.card_name(design), cb.card_tags(design)), ('Sword', ['Fox']))
+    def test_an_old_shaped_deck_opens_as_a_default(self):
+        old = {'v': 1, 'format': 'deck', 'background': {}, 'elements': [],
+               'deck': {'kind': 'ambush', 'craft': {'type': 'item', 'cost': ['mouse']}}}
+        deck = cb.clean_design(old, set())[0]['deck']
+        self.assertEqual(deck, {**cdeck.default_deck(), 'title': ''})
+
+    def test_custom_suit_keeps_its_colour_and_draws_its_circle(self):
+        design = self._deck(suit='custom', custom={'image': None, 'color': '#123456'})
+        self.assertEqual(cdeck.bar_color(design['deck']), '#123456')
+        pieces = self._pieces(design)
+        self.assertEqual((pieces['bar']['fill'], pieces['suit']['t'], pieces['suit']['fill']), ('#123456', 'circle', '#123456'))
+        # Switching to an official suit keeps the custom colour, unused.
+        design['deck']['suit'] = 'mouse'
+        design = cb.clean_design(design, set())[0]
+        self.assertEqual(design['deck']['custom']['color'], '#123456')
+        self.assertEqual(self._pieces(design)['bar']['fill'], cdeck.suit_color('mouse'))
+        # With an image: cropped to the circle, ringed.
+        image = SimpleNamespace(key='abcd1234', width=300, height=200, sha='x')
+        design = self._deck(suit='custom', custom={'image': 'abcd1234', 'color': '#123456'})
+        pieces = self._pieces(design, {'abcd1234': image})
+        self.assertEqual(pieces['suit']['upload'], 'abcd1234')
+        self.assertIn('circle', pieces['suit'])
+        self.assertEqual(pieces['suit-ring']['t'], 'circle')
         self.assertIn('abcd1234', cb.referenced_keys(design))
-        design['deck'].update(kind='dominance', suit='mouse')
-        self.assertEqual((cb.card_name(design), cb.card_tags(design)), ('Mouse Dominance', ['Mouse', 'Dominance']))
-        design['deck']['kind'] = 'ambush'
-        self.assertEqual(cb.card_name(design), 'Mouse Ambush')
-        self.assertIsNone(cb.card_tags(cb.default_design('custom')))
 
-    def _craftable(self, suit='fox', cost=('mouse',), text=''):
-        design = cb.default_design('deck', title='Sword')
-        design['deck'].update(suit=suit, text=text)
-        design['deck']['craft'].update(type='persistent' if text else 'item', cost=list(cost))
-        return cb.clean_design(design, set())[0]
+    def test_tags_follow_suit_and_dominance_title(self):
+        self.assertEqual(cb.card_tags(self._deck(suit='mouse')), ['Mouse'])
+        self.assertEqual(cb.card_tags(self._deck(suit='custom')), [])
+        self.assertEqual(cb.card_tags(self._deck(suit='mouse', title='Mouse Dominance')), ['Mouse', 'Dominance'])
+        # A cost makes it an ordinary card, whatever its title.
+        self.assertEqual(cb.card_tags(self._deck(suit='mouse', title='Dominance', cost=['wild'])), ['Mouse'])
+        self.assertEqual(cb.card_name(self._deck(title='Feather Rufflers')), 'Feather Rufflers')
 
-    def _pieces(self, design):
-        return {i['k']: i for i in cdeck.display_list(design, {}, *cb.card_size())}
+    def test_no_cost_puts_the_title_in_the_bar_and_moves_the_box(self):
+        W, H = cb.card_size()
+        for card_type, spec, style in (('instant', 'instant_box', 'ambush'), ('persistent', 'persistent_box', 'stone')):
+            with self.subTest(type=card_type):
+                pieces = self._pieces(self._deck(type=card_type, title='Ambush!', text='Rules.'))
+                self.assertIn('bar-title', pieces)
+                self.assertNotIn('title', pieces)
+                self.assertNotIn('top-plank', pieces)
+                box = pieces['box']
+                self.assertAlmostEqual(box['y'] + box['h'], cdeck.LAYOUT[spec]['bottom'] * H)
+                self.assertEqual(box.get('src'), f'box/{style}')
+        pieces = self._pieces(self._deck(type='persistent', cost=['mouse'], text='Rules.'))
+        self.assertIn('title', pieces)
+        self.assertNotIn('bar-title', pieces)
+        self.assertEqual(pieces['box']['src'], 'box/stone')
+        self.assertAlmostEqual(pieces['box']['y'] + pieces['box']['h'], cdeck.LAYOUT['box']['bottom'] * H)
 
-    def test_boards_follow_cost_count_and_suit_at_native_size(self):
+    def test_effect_or_reward(self):
+        effect = self._pieces(self._deck(body='effect', text='Rules.', rewards=[{'kind': 'card'}]))
+        self.assertIn('text', effect)
+        self.assertNotIn('reward-1', effect)
+        reward = self._pieces(self._deck(body='reward', text='Rules.', rewards=[{'kind': 'card'}, {'kind': 'vp', 'value': 2}]))
+        self.assertNotIn('text', reward)
+        self.assertIn('reward-2', reward)
+        self.assertIn('reward-comma-1', reward)
+
+    def test_boards_follow_cost_count_and_suit(self):
         for n in range(1, cdeck.MAX_COST + 1):
             with self.subTest(costs=n):
-                pieces = self._pieces(self._craftable(cost=['mouse'] * n))
+                pieces = self._pieces(self._deck(cost=['mouse'] * n))
                 top = pieces['top-plank']
                 self.assertEqual(top['src'], f'plank/top/{n}')
-                self.assertEqual((top['w'], top['h']), cdeck._asset_dims(f'plank/top/{n}'))   # drawn at its own size
-        self.assertEqual(self._pieces(self._craftable(suit='bird'))['side-plank']['src'], 'plank/side/bird')
-        self.assertEqual(self._pieces(self._craftable(suit='frog'))['side-plank']['src'], 'plank/side/rabbit')
-        box = self._pieces(self._craftable(text='Rules.'))['box']
-        self.assertEqual((box['src'], box['w'], box['h']), ('box/stone',) + cdeck._asset_dims('box/stone'))
+                # A fixed height, its width from its art's shape (scaled, not stretched),
+                # and its icons one fixed size.
+                native_w, native_h = cdeck._asset_dims(f'plank/top/{n}')
+                self.assertEqual(top['h'], cdeck.TOP_COST_BOARD_H)
+                self.assertAlmostEqual(top['w'] / top['h'], native_w / native_h)
+                self.assertEqual(pieces['top-cost-0']['w'], cdeck.TOP_COST_ICON)
+        self.assertEqual(self._pieces(self._deck(suit='bird', cost=['mouse']))['side-plank']['src'], 'plank/side/bird')
+        self.assertEqual(self._pieces(self._deck(suit='frog', cost=['mouse']))['side-plank']['src'], 'plank/side/bird')
+
+    def test_custom_suits_use_the_bird_board(self):
+        self.assertEqual(self._pieces(self._deck(suit='custom', cost=['mouse']))['side-plank']['src'], 'plank/side/bird')
+
+    def test_victory_points_go_negative_but_never_zero(self):
+        rewards = [{'kind': 'vp', 'value': -40}, {'kind': 'vp', 'value': 0}]
+        deck = self._deck(body='reward', rewards=rewards)['deck']
+        self.assertEqual([r['value'] for r in deck['rewards']], [cdeck.VP_MIN, 1])
+        pieces = self._pieces(self._deck(body='reward', rewards=[{'kind': 'vp', 'value': -3}]))
+        self.assertEqual(pieces['reward-1']['src'], 'reward/vp/-3')   # the stand-in for -3
 
     def test_side_icons_are_one_size_at_the_stagger_positions(self):
         for n in range(1, cdeck.MAX_COST + 1):
             with self.subTest(costs=n):
-                pieces = self._pieces(self._craftable(cost=['wild'] * n))
+                pieces = self._pieces(self._deck(cost=['wild'] * n))
                 board = pieces['side-plank']
-                icons = [pieces[f'side-cost-{i}'] for i in range(n)]
                 size = cdeck.SIDE_COST_ICON * board['w']
-                for icon, (fx, fy) in zip(icons, cdeck.SIDE_COST_STAGGER[n - 1]):
+                for i, (fx, fy) in enumerate(cdeck.SIDE_COST_STAGGER[n - 1]):
+                    icon = pieces[f'side-cost-{i}']
                     self.assertAlmostEqual(icon['w'], size)
                     self.assertAlmostEqual(icon['x'] + icon['w'] / 2, board['x'] + fx * board['w'])
                     self.assertAlmostEqual(icon['y'] + icon['h'] / 2, board['y'] + fy * board['h'])
 
-    def test_old_five_cost_designs_still_draw(self):
-        design = self._craftable(cost=['mouse'] * 4)
-        design['deck']['craft']['cost'] = ['mouse'] * 5   # saved before the cap
-        pieces = self._pieces(design)
-        self.assertEqual(pieces['top-plank']['src'], 'plank/top/4')
-        self.assertEqual(cb.migrate_design(design)['deck']['craft']['cost'], ['mouse'] * 4)
+    def test_side_cost_order_picks_the_cost_at_each_spot(self):
+        # Three costs: the first top right, the second in the middle (drawn last,
+        # in front), the third bottom right behind it. Positions and order stay.
+        pieces = self._pieces(self._deck(cost=['fox', 'mouse', 'rabbit']))
+        keys = [k for k in pieces if k.startswith('side-cost-')]
+        self.assertEqual(keys, ['side-cost-0', 'side-cost-1', 'side-cost-2'])   # drawn in spot order
+        spots = cdeck.SIDE_COST_STAGGER[2]
+        board = pieces['side-plank']
+        got = {}
+        for i, (fx, fy) in enumerate(spots):
+            icon = pieces[f'side-cost-{i}']
+            self.assertAlmostEqual(icon['y'] + icon['h'] / 2, board['y'] + fy * board['h'])
+            got[(fx, fy)] = icon['src']
+        self.assertEqual(got, {(0.64, 0.28): 'cost/fox', (0.36, 0.50): 'cost/mouse', (0.64, 0.72): 'cost/rabbit'})
 
     def test_text_too_long_for_its_box_is_flagged_and_clipped(self):
-        pieces = self._pieces(self._craftable(text='Far too many words for one small box. ' * 12))
+        pieces = self._pieces(self._deck(cost=['mouse'], text='Far too many words for one small box. ' * 12))
         self.assertTrue(pieces['text']['laid']['overflow'])
         self.assertEqual(pieces['text']['clip'], [pieces['box'][k] for k in ('x', 'y', 'w', 'h')])
-        self.assertFalse(self._pieces(self._craftable(text='Short.'))['text']['laid']['overflow'])
 
-    def test_artwork_changes_change_the_fingerprint(self):
-        design = self._craftable()
+    def test_artwork_and_icon_changes_change_the_fingerprint(self):
+        design = self._deck(text='Spend <img data-forge-image="mouse_card">.')
         before = cb.design_fingerprint(design, {})
         with mock.patch('the_keep.services.card_deck.assets_digest', return_value='changed'):
             self.assertNotEqual(cb.design_fingerprint(design, {}), before)
+        with mock.patch('the_keep.services.card_text.icons_digest', return_value='changed'):
+            self.assertNotEqual(cb.design_fingerprint(design, {}), before)
 
-    def test_every_kind_renders(self):
-        W, H = cb.card_size()
-        for kind, craft_type in [('craftable', 'item'), ('craftable', 'persistent'), ('ambush', 'item'),
-                                 ('dominance', 'item')]:
-            with self.subTest(kind=kind, craft_type=craft_type):
-                design = cb.default_design('deck', title='Sword')
-                design['deck'].update(kind=kind, text='Some <strong>bold</strong> rules text.')
-                design['deck']['craft'].update(type=craft_type, cost=['mouse', 'wild'],
-                                               rewards=[{'kind': 'item', 'item': 'tea'}, {'kind': 'vp', 'value': 2}])
-                design = cb.clean_design(design, set())[0]
-                keys = [i['k'] for i in cdeck.display_list(design, {}, W, H)]
-                self.assertIn('bar', keys)
-                self.assertTrue(cb.render_design_pdf(design, {}).startswith(b'%PDF'))
+    def test_every_combination_renders(self):
+        for card_type in cdeck.TYPES:
+            for cost in ([], ['mouse', 'wild']):
+                for body in cdeck.BODIES:
+                    with self.subTest(type=card_type, cost=cost, body=body):
+                        design = self._deck(type=card_type, cost=cost, body=body,
+                                            text='Some <strong>bold</strong> and <img data-forge-image="mouse_card">.',
+                                            rewards=[{'kind': 'item', 'item': 'tea'}, {'kind': 'vp', 'value': 2}])
+                        self.assertTrue(cb.render_design_pdf(design, {}).startswith(b'%PDF'))

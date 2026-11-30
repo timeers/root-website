@@ -3116,9 +3116,7 @@ class DeckGroup(models.Model):
     def get_absolute_url(self):
         return reverse('deckgroup-detail', kwargs={'deckgroup_slug': self.slug, 'post_slug': self.post.slug, 'language_code': self.language.code})
 
-    def get_edit_url(self):
-        return reverse('edit-deckgroup', kwargs={'deckgroup_slug': self.slug, 'post_slug': self.post.slug, 'language_code': self.language.code})
-                     
+
     def delete(self, *args, **kwargs):
         back_image = getattr(self, 'back_image')
         if back_image:
@@ -3163,7 +3161,7 @@ SUIT_HEX = {
     "Rabbit": "#FFE400",
     "Mouse": "#F78B57",
     "Bird": "#44C3BC",
-    "Frog": "#27AE60",
+    "Frog": "#6ba03b",
     "Dominance": "#808080",
 }
 
