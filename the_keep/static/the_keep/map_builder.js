@@ -2950,6 +2950,15 @@
     return card.classList.contains('show');
   }
 
+
+  // The step card's box centred on el (the builder), not the window: the
+  // page's content column sits off the window's middle. Kept on screen.
+  function centreCardOn(cardEl, el) {
+    const box = cardEl.firstElementChild, r = el.getBoundingClientRect();
+    const room = Math.max(0, (window.innerWidth - box.offsetWidth) / 2 - 16);
+    const dx = (r.left + r.width / 2) - window.innerWidth / 2;
+    cardEl.style.setProperty('--bu-dx', `${Math.max(-room, Math.min(room, dx))}px`);
+  }
   function openCard() {
     const s = STEPS[step];
     document.getElementById('mb-card-heading').textContent = s.heading;
@@ -2969,6 +2978,7 @@
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (touch && step !== STEP_REVIEW && step !== STEP_UPLOAD) hint.append(' Pinch with two fingers to zoom in.');
     cardReturn = document.activeElement;
+    centreCardOn(card, document.querySelector('.mb-builder'));
     card.classList.add('show');
     card.setAttribute('aria-hidden', 'false');
     cardOk.focus({ preventScroll: true });

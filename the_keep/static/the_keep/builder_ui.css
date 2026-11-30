@@ -103,7 +103,10 @@
     opacity: 0; pointer-events: none; transition: opacity .18s ease;
 }
 .bu-step-card.show { opacity: 1; pointer-events: auto; }
+/* Centred on the builder rather than the window (the page's content column
+   sits off the window's middle): the builder's script sets --bu-dx when it opens. */
 .bu-step-card-box {
+    position: relative; left: var(--bu-dx, 0px);
     max-width: 420px; width: 100%; background: #fff; border-radius: 16px; padding: 28px 28px 22px;
     text-align: center; box-shadow: 0 16px 48px rgba(0, 0, 0, .25);
     transform: translateY(8px) scale(.96); transition: transform .18s ease;

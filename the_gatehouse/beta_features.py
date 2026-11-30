@@ -84,7 +84,7 @@ BETA_FEATURES = (
         title='Card Builder',
         area='forge',
         icon='postcard',
-        stage='new',
+        stage='testing',
         summary=(
             'Design card fronts right on the card, step by step (Layout, Text, Review), '
             'for deck cards in the Keep and cards in the Forge.'

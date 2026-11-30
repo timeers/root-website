@@ -51,12 +51,12 @@
   // them. `info` is the step's card (opened on a first visit, and by the "i").
   const STEP_INFO = {
     layout: {
-      name: 'Layout', heading: 'Layout',
+      name: 'Layout', heading: 'Layout and Icons',
       info: {
-        deck: 'Click the suit to change it, or upload your own (its dot sets the top bar\'s colour). '
-          + 'Add crafting costs from the bar on the right: the red icon clears them, and a cost\'s × removes it. '
-          + 'Upload art in the middle: it fills the card, and without it the card is grey. '
-          + 'Then choose Instant or Persistent.',
+        deck: 'Click the suit to change it, choose a suit or upload your own (and choose a color). '
+          + 'Add crafting costs from the bar on the right: clear them all with the red x icon. '
+          + 'Upload art in the middle: it fills the card (63.5 × 88.9 mm), and without it the card is grey. '
+          + 'Then choose Instant (paper box) or Persistent (stone box).',
         custom: 'Upload art for the whole card in the box (without it the card is grey). '
           + 'Place a piece of art over it: click its frame to upload, drag it to move it and drag a corner to resize it; its × removes it.',
       },
@@ -64,13 +64,13 @@
               custom: 'Drag the art to move it; drag a corner to resize it.' },
     },
     text: {
-      name: 'Content', heading: 'Content',
+      name: 'Content', heading: 'Content and Text',
       info: {
-        deck: 'Click the title or the box to type on the card, in the card\'s own fonts. '
+        deck: 'Click the title or the box to add text. '
           + 'The switch above the box chooses an Effect (rules text: bold, italics and icons from the toolbar) '
-          + 'or a Reward: + adds one, × removes one, the arrows change victory points, and the instruction beside them can be edited too. '
+          + 'or a Reward: + adds one, × removes one, the arrows change victory points, and the instruction beside them can be edited. '
           + 'Long text shrinks to fit its box.',
-        custom: 'Click the title to type it on the card. Pick its font, colour and size from the bar above it, '
+        custom: 'Click the title to type it on the card. Pick its font, color and size from the bar above it, '
           + 'and drag the grip to move it up or down.',
       },
       hint: { deck: 'Click the title or the box to type on the card.',
@@ -78,8 +78,7 @@
     },
     review: {
       name: 'Review', heading: 'Review and Save',
-      info: 'Your card as it is now, and as it will be. Save to render it and go back to the card; '
-        + 'you can change it again any time.',
+      info: 'Your card as it is now, and as it will be. Save to render it and add it to your deck.',
       hint: '',
     },
   };
@@ -888,11 +887,21 @@
   const card = $('cb-step-card'), cardOk = $('cb-card-ok');
   const introduced = new Set();
   let cardReturn = null;
+
+  // The step card's box centred on el (the builder), not the window: the
+  // page's content column sits off the window's middle. Kept on screen.
+  function centreCardOn(cardEl, el) {
+    const box = cardEl.firstElementChild, r = el.getBoundingClientRect();
+    const room = Math.max(0, (window.innerWidth - box.offsetWidth) / 2 - 16);
+    const dx = (r.left + r.width / 2) - window.innerWidth / 2;
+    cardEl.style.setProperty('--bu-dx', `${Math.max(-room, Math.min(room, dx))}px`);
+  }
   function openCard() {
     const s = STEPS[step];
     $('cb-card-heading').textContent = s.heading;
     $('cb-card-hint').textContent = s.info;
     cardReturn = document.activeElement;
+    centreCardOn(card, builder);
     card.classList.add('show');
     card.setAttribute('aria-hidden', 'false');
     cardOk.focus({ preventScroll: true });
