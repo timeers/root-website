@@ -53,7 +53,7 @@
     layout: {
       name: 'Layout', heading: 'Layout',
       info: {
-        deck: 'Click the suit circle to pick the card\'s suit, or upload your own (its dot sets the top bar\'s colour). '
+        deck: 'Click the suit to change it, or upload your own (its dot sets the top bar\'s colour). '
           + 'Add crafting costs from the bar on the right: the red icon clears them, and a cost\'s × removes it. '
           + 'Upload art in the middle: it fills the card, and without it the card is grey. '
           + 'Then choose Instant or Persistent.',
@@ -64,7 +64,7 @@
               custom: 'Drag the art to move it; drag a corner to resize it.' },
     },
     text: {
-      name: 'Text', heading: 'Text',
+      name: 'Content', heading: 'Content',
       info: {
         deck: 'Click the title or the box to type on the card, in the card\'s own fonts. '
           + 'The switch above the box chooses an Effect (rules text: bold, italics and icons from the toolbar) '

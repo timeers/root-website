@@ -3289,6 +3289,20 @@ class CardBuilderDesignTests(TestCase):
         self.assertLess(long_size, 16)
         self.assertGreaterEqual(long_size, cb.SIZE_MIN)
 
+    def test_layout_settings_are_part_of_the_fingerprint(self):
+        # Changing a layout setting redraws the cards it affects, no version bump needed.
+        from unittest import mock
+        from the_keep.services import card_deck
+        deck = cb.default_design('deck', title='Fox')
+        custom = cb.default_design('custom', title='Fox')
+        before = cb.design_fingerprint(deck, {}), cb.design_fingerprint(custom, {})
+        with mock.patch.object(card_deck, 'SIDE_COST_ORDER', [[0], [1, 0], [0, 1, 2], [0, 1, 2, 3]]):
+            self.assertNotEqual(cb.design_fingerprint(deck, {}), before[0])
+            self.assertEqual(cb.design_fingerprint(custom, {}), before[1])   # Deck settings only touch Deck cards
+        with mock.patch.object(cb, 'TITLE_MARGIN', cb.TITLE_MARGIN + 0.01):
+            self.assertNotEqual(cb.design_fingerprint(custom, {}), before[1])
+        self.assertEqual((cb.design_fingerprint(deck, {}), cb.design_fingerprint(custom, {})), before)
+
     def test_fingerprint_follows_image_content_not_paths(self):
         design = cb.default_design(title='Fox')
         design['elements'][0]['image'] = 'abcd1234'
@@ -3874,6 +3888,21 @@ class CardDeckTests(TestCase):
                     self.assertAlmostEqual(icon['w'], size)
                     self.assertAlmostEqual(icon['x'] + icon['w'] / 2, board['x'] + fx * board['w'])
                     self.assertAlmostEqual(icon['y'] + icon['h'] / 2, board['y'] + fy * board['h'])
+
+    def test_side_cost_order_picks_the_cost_at_each_spot(self):
+        # Three costs: the first top right, the second in the middle (drawn last,
+        # in front), the third bottom right behind it. Positions and order stay.
+        pieces = self._pieces(self._deck(cost=['fox', 'mouse', 'rabbit']))
+        keys = [k for k in pieces if k.startswith('side-cost-')]
+        self.assertEqual(keys, ['side-cost-0', 'side-cost-1', 'side-cost-2'])   # drawn in spot order
+        spots = cdeck.SIDE_COST_STAGGER[2]
+        board = pieces['side-plank']
+        got = {}
+        for i, (fx, fy) in enumerate(spots):
+            icon = pieces[f'side-cost-{i}']
+            self.assertAlmostEqual(icon['y'] + icon['h'] / 2, board['y'] + fy * board['h'])
+            got[(fx, fy)] = icon['src']
+        self.assertEqual(got, {(0.64, 0.28): 'cost/fox', (0.36, 0.50): 'cost/mouse', (0.64, 0.72): 'cost/rabbit'})
 
     def test_text_too_long_for_its_box_is_flagged_and_clipped(self):
         pieces = self._pieces(self._deck(cost=['mouse'], text='Far too many words for one small box. ' * 12))

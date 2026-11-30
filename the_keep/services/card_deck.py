@@ -19,6 +19,7 @@ until a piece is there, an existing site image (PLACEHOLDERS) or a plain drawn
 shape stands in.
 """
 import hashlib
+import json
 import os
 from functools import lru_cache
 
@@ -56,6 +57,17 @@ SIDE_COST_STAGGER = [
     [(0.62, 0.26), (0.33, 0.70)],
     [(0.64, 0.28), (0.64, 0.72), (0.36, 0.50)],
     [(0.36, 0.50), (0.50, 0.28), (0.50, 0.72), (0.64, 0.50)],
+]
+# Which cost goes at each of those spots, by count (indexes into the card's
+# costs, 0 = the first). The spots are drawn in their SIDE_COST_STAGGER order,
+# so a later one overlaps an earlier one; this only changes which cost sits
+# where. Three costs: the first on top, the second in the middle (drawn last, so
+# in front), the third at the bottom behind it.
+SIDE_COST_ORDER = [
+    [0],
+    [0, 1],
+    [0, 2, 1],
+    [1, 0, 2, 3],
 ]
 # The top-right board (plank/top/<count>.svg): its height in points, the same for
 # every count (its width follows its art's own shape, so it's scaled, never
@@ -283,6 +295,22 @@ def assets_config():
         if found:
             out[name] = {'url': static(found[0]), 'w': found[2], 'h': found[3]}
     return out
+
+
+def constants_digest(module):
+    """Fingerprint of a module's layout settings (its upper-case constants that are
+    plain data: LAYOUT, SIDE_COST_STAGGER, SIDE_COST_ORDER, TOP_COST_ICON, ...):
+    part of a design's fingerprint, so changing one redraws the cards it affects,
+    with no render version to bump."""
+    settings = {}
+    for name, value in sorted(vars(module).items()):
+        if not name.isupper():
+            continue
+        try:
+            settings[name] = json.loads(json.dumps(value, sort_keys=True))
+        except (TypeError, ValueError):
+            continue   # not plain data (a compiled pattern, a set, ...)
+    return hashlib.md5(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
 def assets_digest():
@@ -575,8 +603,8 @@ def _costs(items, deck, W, H):
     x, y = s['left'] * W, s['bottom'] * H - h
     _art(items, 'side-plank', name, x, y, w, h, COLORS['plank'], COLORS['plank_edge'], r=1.5)
     icon = SIDE_COST_ICON * w
-    for i, (c, (fx, fy)) in enumerate(zip(cost, SIDE_COST_STAGGER[n - 1])):
-        _cost_icon(items, f'side-cost-{i}', c, x + fx * w - icon / 2, y + fy * h - icon / 2, icon)
+    for i, ((fx, fy), k) in enumerate(zip(SIDE_COST_STAGGER[n - 1], SIDE_COST_ORDER[n - 1])):
+        _cost_icon(items, f'side-cost-{i}', cost[k], x + fx * w - icon / 2, y + fy * h - icon / 2, icon)
 
 
 def display_list(design, images, W, H):

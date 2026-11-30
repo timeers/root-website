@@ -63,6 +63,7 @@ Every format has the same three steps (`FORMATS` `steps`: `layout`, `text`, `rev
 
 - `Card.design` / `ForgedCard.design` (JSON) is the layout. It is null for a card whose front was uploaded.
 - `design_fingerprint` is the md5 of what `front_image` was last rendered from. A save with the same fingerprint doesn't redraw the front. Uploading a front by hand through the deck page clears it.
+  - It covers the design, its images (by content), the layout settings (`card_deck.constants_digest`: every upper-case plain-data constant in `card_builder.py`, and for a Deck card in `card_deck.py`, e.g. `LAYOUT`, `SIDE_COST_ORDER`, `TOP_COST_ICON`), the Deck artwork files and inline icons. So changing a layout setting or artwork marks the affected cards as needing a redraw, with nothing to bump.
 - `CardDesignImage` / `ForgedCardDesignImage` hold a card's source images.
   - The builder has one image slot each for the background and the art (either can be left empty). `MAX_DESIGN_IMAGES` (5) is only a ceiling on stored images, leaving room for later formats with more slots.
   - Each image is stored upright (EXIF applied), at most 1600 px on its long side, as WebP.
@@ -130,7 +131,7 @@ Decks synced from the Forge (`DeckGroup.source_fingerprint` set) are read-only i
    - draw it in `render_design_pdf` and in `drawCard` (JS)
    - add its controls to the panel
 4. For a change that alters existing designs, bump `DESIGN_VERSION` and upgrade old designs in `migrate_design`.
-5. To redraw every built card, bump `CARD_BUILDER_RENDER_VERSION`.
+5. Layout settings and artwork are in the fingerprint already; bump `CARD_BUILDER_RENDER_VERSION` only for a change in drawing code (a new piece, a different formula) that no setting reflects.
 
 ## Deck format
 
@@ -197,6 +198,7 @@ A suited card for a shared deck, laid out from data rather than placed by hand. 
 
 **Tuning the cost icons.** Edit these constants at the top of `card_deck.py`; the preview reads them too.
 - `SIDE_COST_STAGGER`: where the icons sit on the bottom-left board for each count, 1–4. Each entry is a list of (x, y) centres as fractions of the board.
+- `SIDE_COST_ORDER`: which cost goes at each of those spots, by count (indexes into the card's costs). The spots are drawn in their listed order, so this changes which cost sits where (and in front) without moving anything. Three costs: `[0, 2, 1]`, the first on top, the second in the middle and in front, the third at the bottom behind it.
 - `SIDE_COST_ICON`: the one icon size, as a fraction of the board's width.
 - `TOP_COST_BOARD_H` and `TOP_COST_ICON`: the top board's height and its icons' size, in points, the same for every cost count (the board's width follows its art's shape). `TOP_COST_PAD` and `TOP_COST_DY`: the icons' inset (share of the board's width) and vertical nudge (share of its height).
 

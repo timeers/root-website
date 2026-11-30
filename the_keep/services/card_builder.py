@@ -37,13 +37,14 @@ import json
 import os
 import re
 import secrets
+import sys
 from io import BytesIO
 
 from . import card_deck, card_text
 
 DESIGN_VERSION = 1
 # Bump to re-render every built card (the fingerprint includes it).
-CARD_BUILDER_RENDER_VERSION = 5
+CARD_BUILDER_RENDER_VERSION = 6
 
 # A ceiling on stored source images per card, not a choice offered to users: the
 # builder has one image per slot (background, art), and later formats may add a
@@ -299,8 +300,11 @@ def design_fingerprint(design, images):
         'r': CARD_BUILDER_RENDER_VERSION,
         'd': design,
         'i': sorted((key, images[key].sha) for key in used if key in images),
+        # The layout settings: changing one (a margin, a size) redraws the cards.
+        'c': card_deck.constants_digest(sys.modules[__name__]),
     }
     if (design or {}).get('format') == 'deck':
+        payload['l'] = card_deck.constants_digest(card_deck)   # LAYOUT, the cost boards, ...
         payload['a'] = card_deck.assets_digest()   # new or edited artwork redraws it
         payload['t'] = card_text.icons_digest((design.get('deck') or {}).get('text') or '')   # and icons
     return hashlib.md5(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -529,6 +533,7 @@ def deck_config():
                    'instruction': card_deck.INSTRUCTION_MAX, 'text': card_deck.TEXT_MAX},
         'default_instruction': card_deck.DEFAULT_INSTRUCTION,
         'side_cost_icon': card_deck.SIDE_COST_ICON, 'side_cost_stagger': card_deck.SIDE_COST_STAGGER,
+        'side_cost_order': card_deck.SIDE_COST_ORDER,
         'top_cost_board_h': card_deck.TOP_COST_BOARD_H, 'top_cost_icon': card_deck.TOP_COST_ICON,
         'top_cost_pad': card_deck.TOP_COST_PAD,
         'top_cost_dy': card_deck.TOP_COST_DY,

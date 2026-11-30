@@ -272,8 +272,10 @@
       x = s.left * W; y = s.bottom * H - h;
       art('side-plank', name, x, y, w, h, C.plank, C.plank_edge, 0.6, 1.5);
       icon = cfg.side_cost_icon * w;
+      // card_deck.SIDE_COST_ORDER: which cost goes at each spot.
       cfg.side_cost_stagger[n - 1].forEach(([fx, fy], i) => {
-        costIcon(`side-cost-${i}`, cost[i], x + fx * w - icon / 2, y + fy * h - icon / 2, icon);
+        const k = cfg.side_cost_order[n - 1][i];
+        costIcon(`side-cost-${i}`, cost[k], x + fx * w - icon / 2, y + fy * h - icon / 2, icon);
       });
     };
 
