@@ -7,6 +7,7 @@ from datetime import timedelta, datetime
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
@@ -573,19 +574,34 @@ def create_efforts_from_api(game, participants):
             if player:
                 player.dwd = standard_player_string
                 player.save()
-        
-        # 4. Create new profile if no match found
+
+        # Real discord_name from the player API (looked up by the participant's
+        # player_id), sanitized to the valid discord charset. Only fetched when
+        # nothing above matched.
+        api_discord = None
         if not player:
-            # Prefer the real discord_name from the player API (looked up by the
-            # participant's player_id), sanitized to the valid discord charset.
-            # Fall back to the name parsed from the player string when the API
-            # has no usable value — we always need *a* discord.
             api_discord = sanitize_discord(
                 fetch_api_discord_name(participant.get('player_id'))
             )
+
+        # 3b. Match the real discord handle. Discord handles are unique, so a
+        # profile holding it is this person; link it like step 3. A profile that
+        # already has a different dwd may be another RDL account, so it is left
+        # to step 4 (and the notification) instead.
+        if not player and api_discord:
+            player = Profile.objects.filter(discord__iexact=api_discord, dwd__isnull=True).first()
+            if player:
+                player.dwd = standard_player_string
+                player.save()
+
+        # 4. Create new profile if no match found
+        if not player:
+            # Fall back to the name parsed from the player string when the API
+            # has no usable value — we always need *a* discord.
             preferred_discord = api_discord or player_without_number.lower()
 
-            if Profile.objects.filter(discord__iexact=preferred_discord).exists():
+            existing = Profile.objects.filter(discord__iexact=preferred_discord).first()
+            if existing:
                 # Preferred handle is taken; disambiguate with the full string
                 # (sanitized so it stays a valid discord value, e.g. "mrmirz4412").
                 disambiguated = sanitize_discord(full_player_string) or full_player_string.lower()
@@ -597,7 +613,14 @@ def create_efforts_from_api(game, participants):
                     }
                 )
                 if created:
-                    send_discord_message_task.delay(f'Duplicate user {player} added.', 'user_updates')
+                    # on_commit: callers run inside transaction.atomic(), and a
+                    # game that fails later rolls this profile back -- the
+                    # message must only go out if the profile really exists.
+                    message = (f'New RDL user {player} added (discord '
+                               f'"{preferred_discord}" already belongs to {existing}).')
+                    transaction.on_commit(
+                        lambda: send_discord_message_task.delay(message, 'user_updates')
+                    )
             else:
                 player, created = Profile.objects.get_or_create(
                     discord=preferred_discord,

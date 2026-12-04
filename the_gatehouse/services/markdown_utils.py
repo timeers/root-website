@@ -2,6 +2,8 @@ import re
 
 import bleach
 import markdown
+from django.conf import settings
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 
 ALLOWED_TAGS = [
@@ -83,6 +85,52 @@ def render_description_markdown(value):
         strip=True,
     )
     return mark_safe(cleaned)
+
+
+INLINE_ALLOWED_TAGS = ['a', 'strong', 'em', 'code']
+INLINE_ALLOWED_ATTRIBUTES = {'a': ['href', 'target', 'rel', 'class']}
+
+
+def _inline_link_attrs(attrs, new=False):
+    # Trusted (admin-written) text: links into this site navigate normally,
+    # other http(s) links open in a new tab, and anything else is unlinked.
+    # url_has_allowed_host_and_scheme also rejects '//host' and '/\host',
+    # which browsers treat as another site.
+    href_key = (None, 'href')
+    href = attrs.get(href_key, '')
+    if url_has_allowed_host_and_scheme(href, allowed_hosts=set(settings.ALLOWED_HOSTS)):
+        attrs.pop((None, 'target'), None)
+        attrs.pop((None, 'rel'), None)
+    elif href.startswith('http://') or href.startswith('https://'):
+        attrs[(None, 'target')] = '_blank'
+        attrs[(None, 'rel')] = 'noopener noreferrer'
+    else:
+        return None
+    attrs[(None, 'class')] = 'alert-link'
+    return attrs
+
+
+def render_inline_markdown(value):
+    """Convert trusted, admin-written markdown (the global message) to inline
+    HTML: links, bold, italic and code only. Block markup (paragraphs, lists,
+    headings) is unwrapped to its text by the final clean pass."""
+    if not value:
+        return ""
+    # Same order as render_description_markdown: clean() must run last.
+    html = markdown.markdown(str(value))
+    linked = bleach.linkify(
+        html,
+        callbacks=bleach.linkifier.DEFAULT_CALLBACKS + [_inline_link_attrs],
+        skip_tags={'pre', 'code'},
+    )
+    cleaned = bleach.clean(
+        linked,
+        tags=INLINE_ALLOWED_TAGS,
+        attributes=INLINE_ALLOWED_ATTRIBUTES,
+        protocols=ALLOWED_PROTOCOLS,
+        strip=True,
+    )
+    return mark_safe(cleaned.strip())
 
 
 def render_description_plaintext(value, max_length=160):

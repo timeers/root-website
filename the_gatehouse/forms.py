@@ -512,6 +512,10 @@ class GlobalMessageForm(forms.ModelForm):
             'global_message': 'Message',
             'message_type': 'Alert Type',
         }
+        help_texts = {
+            'global_message': 'Supports links: [link text](/path/ or https://url), **bold** and *italic* '
+                              '(inline only, no lists or headings). Links to this site open in the same tab.',
+        }
 
 
 class SendNotificationForm(forms.Form):

@@ -1,4 +1,5 @@
 {% extends 'the_keep/base.html' %}
+{% load markdown_filters %}
 {% block title %}Global Message | {% endblock %}
 {% block content %}
 
@@ -13,7 +14,7 @@
 <div class="mb-3">
   <p class="text-muted small mb-1">Current message preview:</p>
   <div class="alert alert-{{ website.message_type }} mb-0" role="alert">
-    {{ website.global_message }}
+    {{ website.global_message|render_inline_markdown }}
   </div>
 </div>
 {% else %}

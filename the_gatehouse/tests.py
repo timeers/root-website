@@ -25,7 +25,7 @@ from django.core.management import call_command
 from django.db import transaction
 from django.http import HttpResponse
 from django.template import Context, Template
-from django.test import Client, TestCase, RequestFactory, override_settings
+from django.test import Client, SimpleTestCase, TestCase, RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from kombu.exceptions import OperationalError as KombuOperationalError
@@ -48,7 +48,8 @@ from the_gatehouse import views
 from the_gatehouse.signals import user_logged_in_handler
 from the_gatehouse.services.discord_oauth import update_discord_avatar
 from the_gatehouse.services.markdown_utils import (render_description_markdown,
-                                                    render_description_plaintext)
+                                                    render_description_plaintext,
+                                                    render_inline_markdown)
 from the_gatehouse.services.steam_openid import (make_link_token, read_link_token,
                                                  verify_response)
 from the_gatehouse.tasks import update_post_status
@@ -3593,6 +3594,52 @@ class RenderDescriptionMarkdownTests(TestCase):
     def test_empty_value_returns_empty_string(self):
         self.assertEqual(render_description_markdown(""), "")
         self.assertEqual(render_description_markdown(None), "")
+
+
+class RenderInlineMarkdownTests(SimpleTestCase):
+    """The trusted inline renderer for the global message -- see
+    the_gatehouse/services/markdown_utils.py."""
+
+    def test_relative_link_opens_in_same_tab(self):
+        html = render_inline_markdown("[Survey](/surveys/)")
+        self.assertIn('href="/surveys/"', html)
+        self.assertIn('class="alert-link"', html)
+        self.assertNotIn('target=', html)
+
+    def test_own_site_absolute_link_opens_in_same_tab(self):
+        html = render_inline_markdown("[Home](https://www.therootdatabase.com/posts/)")
+        self.assertIn('href="https://www.therootdatabase.com/posts/"', html)
+        self.assertNotIn('target=', html)
+
+    def test_external_link_opens_in_new_tab(self):
+        html = render_inline_markdown("[Discord](https://discord.gg/x)")
+        self.assertIn('target="_blank"', html)
+        self.assertIn('rel="noopener noreferrer"', html)
+        self.assertNotIn('data-external-link-warning', html)
+
+    def test_unsafe_hrefs_are_unlinked(self):
+        for href in ('javascript:alert(1)', '//evil.com', '/\\evil.com'):
+            with self.subTest(href=href):
+                html = render_inline_markdown(f"[x]({href})")
+                self.assertNotIn('<a', html)
+                self.assertNotIn('javascript:', html)
+
+    def test_raw_html_is_stripped(self):
+        html = render_inline_markdown('<script>alert(1)</script><img src=x onerror=alert(1)>')
+        self.assertNotIn('<script', html)
+        self.assertNotIn('<img', html)
+
+    def test_inline_only(self):
+        self.assertEqual(render_inline_markdown("Hello"), "Hello")
+        self.assertEqual(render_inline_markdown("**Big** news"), "<strong>Big</strong> news")
+
+    def test_bare_url_is_linked(self):
+        html = render_inline_markdown("See https://discord.gg/x now")
+        self.assertIn('<a href="https://discord.gg/x"', html)
+
+    def test_empty(self):
+        self.assertEqual(render_inline_markdown(""), "")
+        self.assertEqual(render_inline_markdown(None), "")
 
 
 class RenderDescriptionPlaintextTests(TestCase):
