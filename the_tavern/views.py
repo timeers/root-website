@@ -2,7 +2,7 @@ import csv
 import json
 import logging
 
-from datetime import datetime
+from datetime import datetime, timezone as dt_timezone
 
 from django.apps import apps
 from django.core.exceptions import PermissionDenied
@@ -45,6 +45,19 @@ with open('/etc/config.json') as config_file:
     config = json.load(config_file)
 
 logger = logging.getLogger(__name__)
+
+
+def _parse_utc_datetime(value):
+    """Parse the survey form's UTC 'YYYY-MM-DDTHH:MM' value into an aware datetime."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if timezone.is_naive(parsed):
+        parsed = parsed.replace(tzinfo=dt_timezone.utc)
+    return parsed
 
 
 def _get_survey_status_note(survey):
@@ -2727,21 +2740,8 @@ def survey_edit_view(request, slug):
             start_date = request.POST.get('start_date')
             end_date = request.POST.get('end_date')
 
-            # Convert to datetime objects if provided
-            start_date_obj = None
-            end_date_obj = None
-
-            if start_date:
-                try:
-                    start_date_obj = datetime.fromisoformat(start_date)
-                except ValueError:
-                    pass
-
-            if end_date:
-                try:
-                    end_date_obj = datetime.fromisoformat(end_date)
-                except ValueError:
-                    pass
+            start_date_obj = _parse_utc_datetime(start_date)
+            end_date_obj = _parse_utc_datetime(end_date)
 
             # Get invited players
             invited_players_str = request.POST.get('invited_players', '')
@@ -3245,21 +3245,8 @@ def survey_create_view(request):
             start_date = request.POST.get('start_date')
             end_date = request.POST.get('end_date')
 
-            # Convert to datetime objects if provided
-            start_date_obj = None
-            end_date_obj = None
-
-            if start_date:
-                try:
-                    start_date_obj = datetime.fromisoformat(start_date)
-                except ValueError:
-                    pass
-
-            if end_date:
-                try:
-                    end_date_obj = datetime.fromisoformat(end_date)
-                except ValueError:
-                    pass
+            start_date_obj = _parse_utc_datetime(start_date)
+            end_date_obj = _parse_utc_datetime(end_date)
 
             # Get optional association fields
             guild_id = request.POST.get('guild') or None
