@@ -403,7 +403,7 @@ def bookmark_player(request, obj):
 # Survey Views
 
 # Survey Views
-@login_required
+@player_required
 def search_posts_for_survey(request):
     """AJAX endpoint for searching Posts to add as survey choices."""
     query = request.GET.get('q', '')
@@ -430,7 +430,7 @@ def search_posts_for_survey(request):
     return JsonResponse({'posts': data})
 
 
-@login_required
+@player_required
 def get_tournament_rounds(request):
     """AJAX endpoint for fetching rounds of a tournament."""
 
@@ -454,7 +454,7 @@ def get_tournament_rounds(request):
     return JsonResponse({'rounds': data})
 
 
-@login_required
+@player_required
 def get_tournament_stages(request):
     """AJAX endpoint for fetching stages of a tournament."""
     tournament_id = request.GET.get('tournament_id')
@@ -475,7 +475,7 @@ def get_tournament_stages(request):
     return JsonResponse({'stages': data})
 
 
-@login_required
+@player_required
 def search_players_for_survey(request):
     """AJAX endpoint for searching players to invite to a survey."""
 
@@ -499,7 +499,7 @@ def search_players_for_survey(request):
     return JsonResponse({'players': data})
 
 
-@login_required
+@player_required
 def get_question_data(request, question_id):
     """AJAX endpoint for fetching full question data including choices."""
 
@@ -897,7 +897,7 @@ def survey_admin_view(request):
     return render(request, 'the_tavern/survey_admin.html', context)
 
 
-@player_onboard_required
+@login_required
 def survey_take_view(request, slug):
     """Take a survey."""
 
@@ -1269,7 +1269,7 @@ def survey_take_view(request, slug):
     return render(request, 'the_tavern/take_survey.html', context)
 
 
-@player_required
+@login_required
 def survey_user_response_view(request, slug, response_id):
     """Display survey and handle response submission."""
 
@@ -1310,7 +1310,7 @@ def survey_user_response_view(request, slug, response_id):
     })
 
 
-@player_onboard_required
+@login_required
 def survey_user_response_edit_view(request, slug, response_id):
     """Display survey and handle response submission."""
 
@@ -1688,7 +1688,7 @@ def survey_detail_view(request, slug):
     return render(request, 'the_tavern/survey_detail.html', context)
 
 
-@login_required
+@player_onboard_required
 def survey_settings_hub(request, slug):
     """Settings hub page with links to all survey management tools."""
     survey = get_object_or_404(Survey, slug=slug)
@@ -1713,7 +1713,7 @@ def survey_settings_hub(request, slug):
     return render(request, 'the_tavern/survey_settings_hub.html', context)
 
 
-@player_onboard_required
+@login_required
 def survey_results_view(request, slug, from_settings=False):
     """Display aggregated survey results (admin only, or respondents if allowed)."""
 
@@ -2016,7 +2016,7 @@ def survey_results_view(request, slug, from_settings=False):
     return render(request, 'the_tavern/survey_results.html', context)
 
 
-@login_required
+@player_required
 def save_question_template(request):
     """AJAX endpoint to save a question as a template"""
     if request.method != 'POST':
@@ -2068,7 +2068,7 @@ def save_question_template(request):
         return JsonResponse({'success': False, 'error': str(e)})
 
 
-@login_required
+@player_required
 @require_http_methods(["POST"])
 def create_custom_scale(request):
     """AJAX endpoint to create a custom Likert scale"""
@@ -2122,7 +2122,7 @@ def create_custom_scale(request):
         return JsonResponse({'success': False, 'error': str(e)})
 
 
-@login_required
+@player_required
 def get_question_template(request, template_id):
     """AJAX endpoint to fetch full question template data for loading"""
 
@@ -2175,7 +2175,7 @@ def get_question_template(request, template_id):
     return JsonResponse(data)
 
 
-@login_required
+@player_required
 def delete_question_template(request, template_id):
     """AJAX endpoint to delete a question template"""
     if request.method != 'POST':
@@ -2196,7 +2196,7 @@ def delete_question_template(request, template_id):
     return JsonResponse({'success': True})
 
 
-@login_required
+@player_required
 def survey_duplicate_view(request, slug):
     """Duplicate an existing survey."""
 
@@ -3174,7 +3174,7 @@ def survey_edit_view(request, slug):
     return render(request, 'the_tavern/survey_form.html', context)
 
 
-@login_required
+@player_required
 def survey_delete_view(request, slug):
     """Delete a survey and all its responses."""
 
@@ -3543,7 +3543,7 @@ def post_surveys_view(request, slug):
     return render(request, 'the_tavern/post_surveys.html', context)
 
 
-@login_required
+@player_onboard_required
 def survey_quiz_settings_view(request, slug):
     """Configure correct answers for a quiz survey."""
 
