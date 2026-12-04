@@ -2149,15 +2149,12 @@ document.getElementById('survey-form').addEventListener('submit', function(e) {
     const startInput = document.getElementById('start_date');
     const endInput = document.getElementById('end_date');
 
-    if (startInput.value) {
-        const startDate = new Date(startInput.value);
-        document.getElementById('start_date_utc').value = startDate.toISOString().slice(0, 16);
-    }
-
-    if (endInput.value) {
-        const endDate = new Date(endInput.value);
-        document.getElementById('end_date_utc').value = endDate.toISOString().slice(0, 16);
-    }
+    // Always overwrite (blank when cleared): a submit blocked by validation below
+    // has already filled these, so clearing a date afterwards must clear them too
+    document.getElementById('start_date_utc').value = startInput.value
+        ? new Date(startInput.value).toISOString().slice(0, 16) : '';
+    document.getElementById('end_date_utc').value = endInput.value
+        ? new Date(endInput.value).toISOString().slice(0, 16) : '';
 
 
     console.log('Form submit triggered');
