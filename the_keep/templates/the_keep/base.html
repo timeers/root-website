@@ -1,4 +1,5 @@
 {% extends 'the_keep/template.html' %}
+{% load markdown_filters %}
 
 {% block template %}
     <main role="main" class="{% block main_class %}container main-content{% endblock %}" id="main-content">
@@ -35,7 +36,7 @@
                 {% endfor %}
                 {% if global_message %}
                     <div class="alert alert-{{ global_message_type }} fade show alert-stack-item" role="alert">
-                        {{ global_message }}
+                        {{ global_message|render_inline_markdown }}
                         <button type="button" class="btn-close" data-stack-close aria-label="Close" onclick="dismissGlobalMessage('{% url 'dismiss-global-message' %}')"></button>
                     </div>
                 {% endif %}

@@ -8789,6 +8789,65 @@ class RdlImportTests(TestCase):
         self.assertEqual(game26.round, round26)
 
 
+class RdlNewPlayerProfileTests(TestCase):
+    """create_efforts_from_api: matching an unknown RDL player to a profile, and
+    the user_updates message when a new profile's discord is already taken."""
+
+    def setUp(self):
+        self.game = Game.objects.create()
+        delay = mock.patch('the_warroom.services.root_league_api.send_discord_message_task.delay')
+        self.delay = delay.start()
+        self.addCleanup(delay.stop)
+
+    def _import(self, api_discord, player='Newbie+77'):
+        from the_warroom.services.root_league_api import create_efforts_from_api
+        participants = [{
+            'player': player, 'player_id': 5, 'coalition': None, 'faction': 'cats',
+            'game_score': 30, 'dominance': '', 'tournament_score': '1.00', 'turn_order': 1,
+        }]
+        with mock.patch('the_warroom.services.root_league_api.fetch_api_discord_name',
+                        return_value=api_discord):
+            create_efforts_from_api(self.game, participants)
+
+    def test_real_discord_links_existing_profile_without_dwd(self):
+        existing = Profile.objects.create(discord='real_handle')
+        with self.captureOnCommitCallbacks(execute=True):
+            self._import('real_handle')
+        existing.refresh_from_db()
+        self.assertEqual(existing.dwd, 'Newbie+0077')
+        self.assertFalse(Profile.objects.filter(discord='newbie77').exists())
+        self.delay.assert_not_called()
+
+    def test_taken_discord_with_other_dwd_creates_profile_and_notifies(self):
+        Profile.objects.create(discord='real_handle', dwd='Someone+0001')
+        with self.captureOnCommitCallbacks(execute=True):
+            self._import('real_handle')
+        self.assertTrue(Profile.objects.filter(discord='newbie77').exists())
+        self.delay.assert_called_once()
+        message = self.delay.call_args.args[0]
+        self.assertIn('newbie77', message)
+        self.assertIn('real_handle', message)
+
+    def test_no_message_when_the_import_rolls_back(self):
+        from django.db import transaction
+        Profile.objects.create(discord='real_handle', dwd='Someone+0001')
+        with self.captureOnCommitCallbacks(execute=True):
+            try:
+                with transaction.atomic():
+                    self._import('real_handle')
+                    raise RuntimeError('a later participant failed')
+            except RuntimeError:
+                pass
+        self.assertFalse(Profile.objects.filter(discord='newbie77').exists())
+        self.delay.assert_not_called()
+
+    def test_free_discord_creates_profile_without_message(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            self._import('fresh_handle')
+        self.assertTrue(Profile.objects.filter(discord='fresh_handle', dwd='Newbie+0077').exists())
+        self.delay.assert_not_called()
+
+
 class RdlDeletedGamesTests(TestCase):
     """check_all_league_rounds: a game missing from its round's API list is
     deleted only when RDL 404s it, moved when RDL has it under another round,
