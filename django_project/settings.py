@@ -429,6 +429,8 @@ REST_FRAMEWORK = {
         # Public read-only endpoints for the Tabletop Simulator loader object;
         # same reason as above -- these requests aren't authenticated users.
         'tts_loader': '600/hour',
+        # Keep component detail API (the_keep KeepComponentDetailView), per API key/user.
+        'keep_api': '600/hour',
     },
 }
 

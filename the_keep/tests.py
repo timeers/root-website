@@ -3926,3 +3926,104 @@ class CardDeckTests(TestCase):
                                             text='Some <strong>bold</strong> and <img data-forge-image="mouse_card">.',
                                             rewards=[{'kind': 'item', 'item': 'tea'}, {'kind': 'vp', 'value': 2}])
                         self.assertTrue(cb.render_design_pdf(design, {}).startswith(b'%PDF'))
+
+
+# ── Component detail API ────────────────────────────────────────────────────
+
+from django.contrib.auth.models import User  # noqa: E402
+from the_gatehouse.models import Language  # noqa: E402
+from the_keep.models import Hireling, Map, PostTranslation, Vagabond  # noqa: E402
+
+
+class KeepComponentDetailAPITests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.english, _ = Language.objects.get_or_create(code='en', defaults={'name': 'English'})
+        self.french, _ = Language.objects.get_or_create(code='fr', defaults={'name': 'Français'})
+        self.user = User.objects.create_user('apicaller')
+        self.api_key = self.user.profile.generate_api_key()
+        self.designer = Profile.objects.create(discord='apidesigner', display_name='API Designer')
+        self.faction = Faction.objects.create(
+            title='Fox Folk', animal='Fox', designer=self.designer, component='Faction', language=self.english,
+            status=StatusChoices.TESTING, type='I', reach=7, complexity='H', aggression='L',
+            description='Sly foxes.', lore='Long ago.')
+
+    def get(self, name, slug, key=None, **params):
+        key = self.api_key if key is None else key
+        headers = {'HTTP_AUTHORIZATION': f'Api-Key {key}'} if key else {}
+        return self.client.get(reverse(name, args=[slug]), params, **headers)
+
+    def test_faction_returns_page_details(self):
+        response = self.get('api-faction-detail', self.faction.slug)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['title'], 'Fox Folk')
+        self.assertEqual(data['designer'], {'name': 'API Designer', 'slug': self.designer.slug})
+        self.assertEqual(data['status'], {'code': '2', 'label': 'Testing'})
+        self.assertEqual(data['type'], {'code': 'I', 'label': 'Insurgent'})
+        self.assertEqual(data['reach'], 7)
+        self.assertEqual(data['complexity'], {'code': 'H', 'label': 'High'})
+        self.assertEqual(data['description'], 'Sly foxes.')
+        self.assertEqual(data['games_total'], 0)
+        self.assertTrue(data['absolute_url'].endswith(self.faction.get_absolute_url() + '?lang=en'))
+
+    def test_vagabond_returns_items(self):
+        vagabond = Vagabond.objects.create(title='Tinker Too', animal='Raccoon', designer=self.designer,
+                                           ability='Fix', starting_boots=2, captain=True, captain_tea=1)
+        data = self.get('api-vagabond-detail', vagabond.slug).json()
+        self.assertEqual(data['ability'], 'Fix')
+        self.assertEqual(data['starting_items']['boots'], 2)
+        self.assertEqual(data['starting_items']['torch'], 1)
+        self.assertEqual(data['captain_items']['tea'], 1)
+        self.assertNotIn('torch', data['captain_items'])
+
+    def test_map_returns_clearing_counts(self):
+        map_post = Map.objects.create(title='Lake', designer=self.designer, clearings=10, ruins=3)
+        data = self.get('api-map-detail', map_post.slug).json()
+        self.assertEqual((data['clearings'], data['ruins']), (10, 3))
+
+    def test_hireling_other_side(self):
+        promoted = Hireling.objects.create(title='Bandits', animal='Rat', designer=self.designer, type='P')
+        demoted = Hireling.objects.create(title='Bandit Gang', animal='Rat', designer=self.designer, type='D',
+                                          other_side=promoted)
+        data = self.get('api-hireling-detail', demoted.slug).json()
+        self.assertEqual(data['type'], {'code': 'D', 'label': 'Demoted'})
+        self.assertEqual(data['other_side']['slug'], promoted.slug)
+
+    def test_wrong_component_404s(self):
+        self.assertEqual(self.get('api-map-detail', self.faction.slug).status_code, 404)
+        self.assertEqual(self.get('api-clockwork-detail', self.faction.slug).status_code, 404)
+
+    def test_rejected_and_submitted_404(self):
+        for status in (StatusChoices.REJECTED, StatusChoices.SUBMITTED):
+            Faction.objects.filter(pk=self.faction.pk).update(status=status)
+            self.assertEqual(self.get('api-faction-detail', self.faction.slug).status_code, 404)
+
+    def test_lang_uses_translation_and_labels(self):
+        PostTranslation.objects.create(post=self.faction, language=self.french,
+                                       translated_title='Renards', translated_description='Rusés.')
+        data = self.get('api-faction-detail', self.faction.slug, lang='fr').json()
+        self.assertEqual(data['language'], 'fr')
+        self.assertEqual((data['title'], data['description']), ('Renards', 'Rusés.'))
+        # Untranslated fields fall back to the post's own.
+        self.assertEqual(data['lore'], 'Long ago.')
+        self.assertEqual(data['status']['label'], 'Essai')
+        self.assertEqual(data['type']['label'], 'Insurgé')
+        self.assertEqual(data['available_languages'], ['en', 'fr'])
+
+    def test_lang_without_translation_falls_back_to_post_language(self):
+        data = self.get('api-faction-detail', self.faction.slug, lang='fr').json()
+        self.assertEqual((data['language'], data['title']), ('en', 'Fox Folk'))
+        self.assertEqual(data['status']['label'], 'Testing')
+
+    def test_requires_valid_api_key(self):
+        self.assertEqual(self.get('api-faction-detail', self.faction.slug, key='').status_code, 401)
+        self.assertEqual(self.get('api-faction-detail', self.faction.slug, key='wrong').status_code, 401)
+
+    def test_session_login_works(self):
+        from the_gatehouse.signals import user_logged_in_handler
+        from django.contrib.auth.signals import user_logged_in
+        user_logged_in.disconnect(user_logged_in_handler)
+        self.addCleanup(user_logged_in.connect, user_logged_in_handler)
+        self.client.force_login(self.user)
+        self.assertEqual(self.get('api-faction-detail', self.faction.slug, key='').status_code, 200)

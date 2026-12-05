@@ -1,13 +1,15 @@
 # api_views.py
 from django.http import JsonResponse
-from .models import Deck, Faction, Map, Vagabond, Hireling, Landmark, Tweak, Post, PostTranslation, StatusChoices
+from .models import (Deck, Faction, Map, Vagabond, Hireling, Landmark, Tweak, Post, PostTranslation, StatusChoices,
+                     post_model_for_component)
 from .serializers import (
     MapSerializer, DeckSerializer, LandmarkSerializer, TweakSerializer, 
-    HirelingSerializer, VagabondSerializer, FactionSerializer
+    HirelingSerializer, VagabondSerializer, FactionSerializer, COMPONENT_DETAIL_SERIALIZERS
 )
-from the_gatehouse.models import Profile
+from the_gatehouse.models import Language, Profile
 from rest_framework.response import Response
 from rest_framework.decorators import api_view
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
 from django.shortcuts import get_object_or_404
@@ -19,6 +21,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.templatetags.static import static
+from django.utils import translation
 from django.utils.translation import get_language
 
 from django.db.models import OuterRef, Subquery, F, Value
@@ -282,6 +285,43 @@ def search_posts(request):
             return Response({"message": "No matching post found"}, status=404)
     else:
         return Response({"message": "No search query provided"}, status=400)
+
+
+# ── Component detail ────────────────────────────────────────────────────────
+# What a component's detail page shows, as JSON. Needs a profile API key
+# ("Authorization: Api-Key <key>") or a session, and is throttled per user.
+
+class KeepComponentDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'keep_api'
+
+    def get(self, request, slug, component):
+        Model = post_model_for_component(component)
+        obj = get_object_or_404(
+            Model.objects.exclude(status__in=[StatusChoices.REJECTED, StatusChoices.SUBMITTED])
+            .select_related('designer', 'artist', 'expansion', 'based_on', 'language'),
+            slug=slug, component=component,
+        )
+
+        # Same fallback as the page: no translation for ?lang means the post's own language.
+        language_code = request.GET.get('lang') or get_language()
+        language = Language.objects.filter(code=language_code).first()
+        object_translation = obj.translations.filter(language=language).first() if language else None
+        if not object_translation and language != obj.language:
+            language = obj.language
+            language_code = language.code if language else 'en'
+
+        serializer = COMPONENT_DETAIL_SERIALIZERS[component](obj, context={
+            'request': request,
+            'language': language,
+            'language_code': language_code,
+            'translation': object_translation,
+        })
+        # Choice labels (status, type, attributes) follow ?lang, not the request's language.
+        with translation.override(language_code):
+            data = serializer.data
+        return Response(data)
 
 
 # ── Tabletop Simulator loader ───────────────────────────────────────────────
