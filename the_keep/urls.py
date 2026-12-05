@@ -1,7 +1,7 @@
 from django.urls import path
 from .api_views import (search_posts, TTSCatalogView, TTSKeepDetailView, TTSForgeDetailView,
                         TTSLoaderVersionView, TTSLoaderScriptView, TTSLoaderObjectView,
-                        TTSVPPanelView)
+                        TTSVPPanelView, KeepComponentDetailView)
 from . import card_builder_views, tts_views, views
 
 urlpatterns = [
@@ -59,6 +59,15 @@ urlpatterns = [
     path("hx/search/", views.search_view, name='search'),
     path('universal-search/', views.universal_search, name='universal-search'),
     path('api/search/', search_posts, name='api-search-posts'),
+    # Component details, as shown on each detail page (API key or login required)
+    path('api/faction/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Faction'}, name='api-faction-detail'),
+    path('api/clockwork/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Clockwork'}, name='api-clockwork-detail'),
+    path('api/vagabond/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Vagabond'}, name='api-vagabond-detail'),
+    path('api/map/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Map'}, name='api-map-detail'),
+    path('api/deck/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Deck'}, name='api-deck-detail'),
+    path('api/hireling/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Hireling'}, name='api-hireling-detail'),
+    path('api/landmark/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Landmark'}, name='api-landmark-detail'),
+    path('api/tweak/<slug:slug>/', KeepComponentDetailView.as_view(), {'component': 'Tweak'}, name='api-tweak-detail'),
     # Tabletop Simulator loader object (public, read-only)
     path('api/tts/catalog/', TTSCatalogView.as_view(), name='api-tts-catalog'),
     path('api/tts/keep/<slug:slug>/', TTSKeepDetailView.as_view(), name='api-tts-keep-detail'),

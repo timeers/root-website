@@ -785,7 +785,7 @@ msgstr ""
 
 #: the_gatehouse/forms.py:29
 msgid "Stable Only"
-msgstr "Écurie seulement"
+msgstr "Stable seulement"
 
 #: the_gatehouse/forms.py:30
 msgid "Testing and Above"
@@ -1619,7 +1619,7 @@ msgstr "Tanné"
 #: the_keep/templates/the_keep/partials/search_bar.html:66
 #: the_keep/templates/the_keep/partials/status.html:4
 msgid "Stable"
-msgstr "Écurie"
+msgstr "Stable"
 
 #: the_keep/models.py:171 the_keep/templates/the_keep/advanced_search.html:106
 #: the_keep/templates/the_keep/confirm_testing.html:3
@@ -1921,7 +1921,7 @@ msgid ""
 "    "
 msgstr ""
 "\n"
-"       En marquant %(post_title)s comme \"Écurie\", vous indiquez aux autres "
+"       En marquant %(post_title)s comme \"Stable\", vous indiquez aux autres "
 "utilisateurs qu'ils peuvent l'utiliser en toute confiance, sans failles de "
 "règles ni problèmes d'équilibrage. Bien entendu, cela ne signifie pas que ce "
 "%(post_component)s sera parfaitement équilibré. L'équilibre de Root repose "
